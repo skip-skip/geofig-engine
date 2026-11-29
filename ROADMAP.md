@@ -642,7 +642,7 @@ bump and tag are a separate release commit.
 
 ---
 
-## Phase 21 — Template description API
+## ✅ Phase 21 — Template description API (v0.6.0)
 
 Adds a data-free, machine-readable contract for the registered template set so
 a front-service can render the correct mapping controls without importing
@@ -651,6 +651,7 @@ required data columns, auto-detection candidates, and iterator/facet
 capabilities; third-party builders are described by marked inference.
 Target: next MINOR release (v0.6.0).
 
-WP: `21_wp1_template_description_api` (open). No API removals or deprecations.
+WP: `21_wp1_template_description_api` (complete). Shipped in v0.6.0; the version
+bump and tag are a separate release commit. No API removals or deprecations.
 
 ---
