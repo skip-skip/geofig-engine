@@ -6,6 +6,7 @@ from geofig_engine.core.scale import Scale
 from geofig_engine.core.stat import StatBin
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 HISTOGRAM_DEFAULTS: dict[str, Any] = {
@@ -16,6 +17,16 @@ HISTOGRAM_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="histogram",
+    summary="Bar histogram with optional grouping and transparency.",
+    allow_additional=False,
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("number", "datetime"), description="Column to bin.", layer="bar"),
+        mapping_field("color", accepted_types=("category",), binding="column_or_value", description="Optional grouping column.", layer="bar"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Optional opacity column or constant.", layer="bar"),
+    ],
+)
 def histogram_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

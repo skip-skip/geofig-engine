@@ -13,6 +13,7 @@ from geofig_engine.core.scale import Scale
 from geofig_engine.core.stat import StatIdentity
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 TIMESERIES_DEFAULTS: dict[str, Any] = {
@@ -25,6 +26,20 @@ TIMESERIES_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="timeseries",
+    summary="Time-series line and point plot sharing one mapping.",
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("datetime", "number"), description="Time/date column.", layer="line"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Value column.", layer="line"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Series color grouping or constant.", layer="line"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Point marker grouping or constant.", layer="point"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Point size column or constant.", layer="point"),
+        mapping_field("style", accepted_types=("category",), binding="column_or_value", description="Line style grouping or constant.", layer="line"),
+        mapping_field("width", accepted_types=("number",), binding="column_or_value", description="Line width column or constant.", layer="line"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Opacity column or constant.", layer="line"),
+    ],
+)
 def timeseries_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

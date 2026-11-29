@@ -641,3 +641,16 @@ WP: `20_1_packaging_distribution` (complete). Shipped in v0.5.1; the version
 bump and tag are a separate release commit.
 
 ---
+
+## Phase 21 — Template description API
+
+Adds a data-free, machine-readable contract for the registered template set so
+a front-service can render the correct mapping controls without importing
+builder internals or building specs. Built-in builders declare their fields,
+required data columns, auto-detection candidates, and iterator/facet
+capabilities; third-party builders are described by marked inference.
+Target: next MINOR release (v0.6.0).
+
+WP: `21_wp1_template_description_api` (open). No API removals or deprecations.
+
+---

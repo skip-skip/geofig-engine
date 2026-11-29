@@ -10,7 +10,9 @@ factories remain compatibility wrappers and are still adapted via
 ``recipe_from`` when passed directly.
 
 ``build_template_specs`` exposes the spec-construction half of that pipeline
-without instantiating a renderer. ``render_template`` is the **one canonical
+without instantiating a renderer. ``describe_template`` exposes the versioned,
+data-free mapping contract for a registered key so a front-service can discover
+which fields to show. ``render_template`` is the **one canonical
 rendering entry point**: it coerces raw ``pandas.DataFrame``/ndarray input into
 a ``DataProvider``, resolves the template key or object to a recipe, merges
 ``mapping``/``coord``/``settings`` overrides on top of the recipe defaults, and
@@ -26,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -40,6 +42,16 @@ from geofig_engine.engine.entry import render_template_legacy
 from geofig_engine.engine.generator import FigureGenerator
 from geofig_engine.provider import DataProvider, DataFrameProvider
 from geofig_engine.renderers.matplotlib.legend import LegendAccumulator
+from geofig_engine.engine.template_description import (
+    TEMPLATE_DESCRIPTION_SCHEMA,
+    TEMPLATE_DESCRIPTION_SCHEMA_VERSION,
+    MappingField,
+    TemplateDescription,
+    description_from_builder,
+    json_safe,
+    normalize_template_description,
+    validate_template_description,
+)
 from geofig_engine.templates.anp_agp import anp_agp_builder
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.templates.bivariate import bivariate_builder
@@ -152,14 +164,30 @@ def recipe_from(template_or_recipe: Any) -> Recipe:
 # builders may accept mapping/settings overrides and return a recipe.
 TEMPLATES: dict[str, Callable[..., Recipe]] = {}
 
+#: Explicit description overrides registered via ``register_template``. Builder
+#: declarations (``@template_metadata``) are read lazily; this map exists so a
+#: downstream adapter can attach metadata to callables it does not own.
+_TEMPLATE_DESCRIPTIONS: dict[str, TemplateDescription] = {}
 
-def register_template(name: str, builder: Callable[..., Recipe]) -> None:
+
+def register_template(
+    name: str,
+    builder: Callable[..., Recipe],
+    *,
+    description: TemplateDescription | dict[str, Any] | None = None,
+) -> None:
     """Register (or override) a template builder under ``name``.
 
     ``name`` must be a string and ``builder`` must be callable; anything else
     raises ``ValueError``. Overriding an existing key is allowed so downstream
     adapters (e.g. ``geochemmodel`` workflows) can register or replace keys
     without engine changes.
+
+    ``description`` is optional metadata for ``describe_template``. A builder
+    decorated with :func:`~geofig_engine.engine.template_description.template_metadata`
+    is described without it. Re-registering a key without a description clears
+    any previously registered description so stale metadata cannot survive an
+    override.
     """
     if not isinstance(name, str):
         raise ValueError(f"template name must be a string, got {type(name).__name__}")
@@ -169,6 +197,12 @@ def register_template(name: str, builder: Callable[..., Recipe]) -> None:
             f"got {type(builder).__name__}"
         )
     TEMPLATES[name] = builder
+    if description is None:
+        _TEMPLATE_DESCRIPTIONS.pop(name, None)
+    else:
+        _TEMPLATE_DESCRIPTIONS[name] = normalize_template_description(
+            description, key=name
+        )
 
 
 def get_template(name: str) -> Callable[..., Recipe]:
@@ -202,6 +236,164 @@ TEMPLATES["anp_agp"] = anp_agp_builder
 TEMPLATES["nagph_nag"] = nagph_nag_builder
 TEMPLATES["piper"] = piper_builder
 TEMPLATES["stiff"] = stiff_builder
+
+
+# ---------------------------------------------------------------------------
+# describe_template — data-free template contract for front services
+# ---------------------------------------------------------------------------
+
+
+def _description_envelope(
+    payload: dict[str, Any],
+    *,
+    plural: bool = False,
+) -> dict[str, Any]:
+    """Wrap a descriptor (or catalog) in the versioned wire envelope."""
+    from geofig_engine.serialize.dashboard import ENGINE_VERSION
+
+    envelope: dict[str, Any] = {
+        "schema": TEMPLATE_DESCRIPTION_SCHEMA,
+        "schema_version": TEMPLATE_DESCRIPTION_SCHEMA_VERSION,
+        "engine_version": ENGINE_VERSION,
+        "templates" if plural else "template": payload,
+    }
+    validate_template_description(envelope)
+    return envelope
+
+
+def _infer_description_from_recipe(recipe: Any, key: str) -> TemplateDescription:
+    """Best-effort contract for builders that do not declare metadata."""
+    if isinstance(recipe, SpecRecipe):
+        return TemplateDescription(
+            name=key,
+            summary="Composite spec recipe; no declarative layer mapping contract is available.",
+            recipe="spec",
+            complete=False,
+            notes=(
+                "SpecRecipe builders must declare template_metadata to expose mapping "
+                "fields; only data requirements can be inferred here.",
+            ),
+            capabilities={"iterators": False, "facet": False},
+        )
+
+    layers = (
+        list(recipe.get("layers") or [])
+        if isinstance(recipe, Mapping)
+        else list(getattr(recipe, "layers", None) or [])
+    )
+    if not layers:
+        return TemplateDescription(
+            name=key,
+            summary="Recipe exposes no layers; no mapping fields can be inferred.",
+            complete=False,
+            notes=("Register explicit template metadata for this builder.",),
+        )
+
+    consumed = _mapping_consumed(recipe)
+    fields: dict[str, MappingField] = {}
+    for index, layer in enumerate(layers):
+        if isinstance(layer, Mapping):
+            layer_mapping = dict(layer.get("mapping") or {})
+            geom = layer.get("geom")
+            geom_name = getattr(geom, "name", None) or str(index)
+        else:
+            layer_mapping = dict(getattr(layer, "mapping", None) or {})
+            geom = getattr(layer, "geom", None)
+            geom_name = getattr(geom, "name", None) or str(index)
+
+        required = tuple(getattr(geom, "required_channels", None) or ())
+        optional = tuple(getattr(geom, "optional_channels", None) or ())
+        channels = list(required)
+        channels.extend(channel for channel in optional if channel not in channels)
+        channels.extend(
+            channel for channel in sorted(layer_mapping) if channel not in channels
+        )
+
+        for channel in channels:
+            is_required = channel in required
+            existing = fields.get(channel)
+            if existing is not None:
+                if is_required and not existing.required:
+                    fields[channel] = replace(existing, required=True)
+                continue
+            source = layer_mapping.get(channel)
+            try:
+                default = json_safe(source, f"mapping.{channel}.default")
+            except TypeError:
+                default = None
+            fields[channel] = MappingField(
+                key=channel,
+                required=is_required,
+                default=default,
+                binding="column_or_value" if default is not None else "column",
+                layer=geom_name,
+                description="Inferred from recipe layer channels.",
+            )
+
+    notes = ["Inferred from recipe layers; declare template_metadata for an authoritative contract."]
+    if consumed:
+        notes.append(
+            "Builder consumes the mapping itself; layer channels may be stat outputs "
+            "rather than user-facing mapping fields."
+        )
+    return TemplateDescription(
+        name=key,
+        summary="Inferred mapping contract from recipe layers.",
+        complete=not consumed,
+        notes=tuple(notes),
+        mapping_fields=tuple(fields.values()),
+        allow_additional=True,
+    )
+
+
+def describe_template(template: str | Callable[..., Any] | Any) -> dict[str, Any]:
+    """Return the versioned, JSON-safe mapping contract for one template.
+
+    ``template`` is normally a registry key. Builder callables,
+    :class:`TemplateRecipe` / :class:`SpecRecipe` objects, and
+    :class:`~geofig_engine.templates.base.FigureTemplate` objects are also
+    accepted. Declared metadata is returned without calling the builder;
+    builders without metadata are invoked with no mapping/settings and
+    described by best-effort recipe introspection.
+    """
+    declared: TemplateDescription | None = None
+    key: str | None = None
+
+    if isinstance(template, str):
+        key = template
+        builder = get_template(key)
+        declared = _TEMPLATE_DESCRIPTIONS.get(key)
+        if declared is None:
+            declared = description_from_builder(builder, key=key)
+    elif callable(template):
+        builder = template
+        key = getattr(template, "__name__", None)
+        declared = description_from_builder(builder, key=key)
+    else:
+        recipe = recipe_from(template)
+        key = getattr(recipe, "name", None) or "template"
+        descriptor = _infer_description_from_recipe(recipe, key)
+        payload = descriptor.to_dict(key)
+        payload["source"] = "inferred"
+        return _description_envelope(payload)
+
+    if declared is None:
+        recipe = recipe_from(builder(mapping=None, settings=None))
+        descriptor = _infer_description_from_recipe(recipe, key or recipe.name)
+    else:
+        descriptor = declared
+
+    payload = descriptor.to_dict(key or descriptor.name)
+    payload["source"] = "declared" if declared is not None else "inferred"
+    return _description_envelope(payload)
+
+
+def describe_templates() -> dict[str, Any]:
+    """Return a catalog of descriptions for every currently registered key."""
+    payload = [
+        describe_template(key)["template"] for key in sorted(TEMPLATES)
+    ]
+    return _description_envelope(payload, plural=True)
 
 
 # ---------------------------------------------------------------------------

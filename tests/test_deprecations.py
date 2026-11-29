@@ -45,6 +45,9 @@ DEPRECATED_SHIMS = [
 PUBLIC_NAMES = [
     "build_template_specs",
     "render_template",
+    "describe_template",
+    "describe_templates",
+    "template_metadata",
     "register_template",
     "get_template",
     "TEMPLATES",

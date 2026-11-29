@@ -30,6 +30,7 @@ from geofig_engine.core.coord import CoordCartesian
 from geofig_engine.core.geom import GeomLine, GeomText
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.stat import Stat
+from geofig_engine.engine.template_description import data_requirement, template_metadata
 
 LINKAGE_COLUMNS = 4
 
@@ -193,6 +194,21 @@ class StatDendrogram(Stat):
         )
 
 
+@template_metadata(
+    name="dendrogram",
+    summary="Dendrogram rendered from a precomputed hierarchical linkage matrix.",
+    allow_additional=False,
+    data_kind="linkage_matrix",
+    data_requirements=[
+        data_requirement(
+            "linkage",
+            shape="(n-1, 4)",
+            row_count={"min": 1},
+            description="Columns [left, right, distance, count]; no user mapping is required.",
+        )
+    ],
+    data_row_count={"min": 1},
+)
 def dendrogram_builder(
     mapping: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,

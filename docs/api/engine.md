@@ -184,6 +184,46 @@ an existing key is allowed.
 Returns the builder registered under `name`. Unknown keys raise `KeyError`
 listing the available keys.
 
+### `describe_template(template)` / `describe_templates()`
+
+Return versioned, strict-JSON-safe template contracts for a front-service.
+`describe_template` accepts a registry key (the normal front-service path), a
+builder callable, or a recipe/template object; `describe_templates` returns a
+catalog for every currently registered key. Both are importable from the
+package root.
+
+```python
+from geofig_engine import describe_template, describe_templates
+
+detail = describe_template("histogram")["template"]
+catalog = describe_templates()["templates"]
+```
+
+Each envelope carries `schema`, `schema_version`, and `engine_version`. A
+descriptor carries:
+
+- `key`, `name`, `recipe`, `summary`, `source`, `complete`, and `notes`
+- `mapping.allow_additional` and `mapping.fields`
+- `data.kind`, `data.requirements`, and `data.row_count`
+- `settings.fields` (reserved extension point)
+- `capabilities.iterators` and `capabilities.facet`
+
+Mapping fields declare `key`, `label`, `required`, `default`, `binding`,
+`cardinality`, `accepted_types`, `candidates`, `description`, and `layer`.
+`required=True` means a usable binding is needed; `default` or an auto-detected
+`candidate` may satisfy it. `data.requirements` describes provider columns and
+shapes that are distinct from user mapping keys.
+
+Seeded builders return `source="declared"` and `complete=True` without calling
+the builder, reading data, or rendering. Third-party builders without metadata
+are described by best-effort recipe introspection with `source="inferred"`;
+`SpecRecipe` and `mapping_consumed=True` builders are marked
+`complete=False` because their layer channels can be stat outputs rather than
+user-facing fields. Builders can declare the same metadata with the
+`geofig_engine.template_metadata` decorator or with
+`register_template(name, builder, description={...})`; overriding a key without
+a new description clears stale metadata.
+
 ### `TemplateRecipe` (frozen dataclass)
 
 ```python

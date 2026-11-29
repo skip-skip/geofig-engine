@@ -6,6 +6,7 @@ from geofig_engine.core.coord import Coord, CoordCartesian
 from geofig_engine.core.geom import GeomLine, GeomPolygon
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.stat import StatIdentity
+from geofig_engine.engine.template_description import data_requirement, template_metadata
 from geofig_engine.core.spec import FigureSpec, build_spec
 
 if TYPE_CHECKING:
@@ -153,6 +154,21 @@ def _build_stiff_specs(
     ]
 
 
+@template_metadata(
+    name="stiff",
+    summary="Single-row Stiff diagram of six ion concentrations.",
+    recipe="spec",
+    allow_additional=False,
+    data_requirements=[
+        data_requirement(
+            "ions",
+            columns=STIFF_IONS,
+            row_count={"exact": 1},
+            description="Exactly one row of ca/mg/na_k/cl/hco3/so4 values in meq/L.",
+        )
+    ],
+    capabilities={"iterators": False, "facet": False},
+)
 def stiff_builder(
     mapping: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,

@@ -24,6 +24,11 @@ from geofig_engine.core.link import LinkTransform
 from geofig_engine.core.spec import FigureSpec, build_spec
 from geofig_engine.core.stat import StatIdentity
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import (
+    data_requirement,
+    mapping_field,
+    template_metadata,
+)
 
 if TYPE_CHECKING:
     from geofig_engine.engine.api import SpecRecipe
@@ -62,6 +67,26 @@ PIPER_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="piper",
+    summary="Linked-axes Piper diagram for cation and anion concentrations.",
+    recipe="spec",
+    data_requirements=[
+        data_requirement(
+            "ions",
+            columns=("Ca", "Mg", "Na+K", "HCO3", "SO4", "Cl"),
+            source="settings.left_tri + settings.right_tri",
+            description="Six ion columns in meq/L; names are configurable via left_tri/right_tri.",
+        )
+    ],
+    mapping_fields=[
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Optional point color for all subplots.", layer="points"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Optional point marker for all subplots.", layer="points"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Optional point-size override.", layer="points"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Optional point opacity.", layer="points"),
+    ],
+    capabilities={"iterators": False, "facet": False},
+)
 def piper_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

@@ -6,6 +6,7 @@ from geofig_engine.core.layer import Layer
 from geofig_engine.core.stat import StatSum
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 PIE_DEFAULTS: dict[str, Any] = {
@@ -23,6 +24,15 @@ PIE_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="pie",
+    summary="Pie chart built from category and value columns.",
+    allow_additional=False,
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("category",), description="Category column.", layer="bar"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Value column.", layer="bar"),
+    ],
+)
 def pie_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

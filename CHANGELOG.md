@@ -6,6 +6,18 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
+## [Unreleased]
+
+### Added
+
+- **Template description API** (Phase 21): `describe_template` and
+  `describe_templates` expose versioned, strict-JSON-safe mapping contracts for
+  registered templates so a front-service can discover which fields to show
+  without data, rendering, or engine internals. Built-in builders declare their
+  contracts with `template_metadata`; third-party builders fall back to clearly
+  marked recipe inference, and `register_template(..., description=...)` accepts
+  explicit metadata.
+
 ## [v0.5.1] - 2026-11-24
 
 ### Added

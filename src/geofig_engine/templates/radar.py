@@ -7,6 +7,7 @@ from geofig_engine.core.scale import ScaleNormalize
 from geofig_engine.core.stat import StatRadar
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 RADAR_DEFAULTS: dict[str, Any] = {
@@ -22,6 +23,16 @@ RADAR_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="radar",
+    summary="Radar/star plot with normalized radial values.",
+    allow_additional=False,
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("category",), description="Axis/category column.", layer="line"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Radial value column.", layer="line"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Optional series color grouping.", layer="line"),
+    ],
+)
 def radar_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

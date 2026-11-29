@@ -51,6 +51,11 @@ from geofig_engine.core.coord import CoordCartesian
 from geofig_engine.core.geom import GeomBoundary, GeomImageInset, GeomPoint, GeomText
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.stat import Stat
+from geofig_engine.engine.template_description import (
+    data_requirement,
+    mapping_field,
+    template_metadata,
+)
 
 PARTICLE_OVERLAY_DEFAULTS: dict[str, Any] = {
     "figsize": (6, 6),
@@ -412,6 +417,28 @@ class StatParticleOverlay(Stat):
         )
 
 
+@template_metadata(
+    name="particle_overlay",
+    summary="Particle image inset with centroids, contours, and QA caption.",
+    allow_additional=False,
+    notes=("Most columns are auto-detected by candidate name; mapping overrides are optional.",),
+    mapping_fields=[
+        mapping_field("x", candidates=X_CANDIDATES, accepted_types=("number",), description="Centroid x column.", layer="points"),
+        mapping_field("y", candidates=Y_CANDIDATES, accepted_types=("number",), description="Centroid y column.", layer="points"),
+        mapping_field("image", candidates=IMAGE_CANDIDATES, accepted_types=("array",), description="Column holding image arrays.", layer="image"),
+        mapping_field("contour_x", candidates=CONTOUR_X_CANDIDATES, accepted_types=("array",), description="Contour vertex x-list column.", layer="boundary"),
+        mapping_field("contour_y", candidates=CONTOUR_Y_CANDIDATES, accepted_types=("array",), description="Contour vertex y-list column.", layer="boundary"),
+        mapping_field("class", candidates=CLASS_CANDIDATES, accepted_types=("category",), description="Particle class/phase column.", layer="points"),
+        mapping_field("area", candidates=AREA_CANDIDATES, accepted_types=("number",), description="Measured particle-area column.", layer="points"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Override for point color on the points layer.", layer="points"),
+    ],
+    data_requirements=[
+        data_requirement("image", candidates=IMAGE_CANDIDATES, source="auto", description="Image-array cell column (required for the inset)."),
+        data_requirement("centroids", candidates=X_CANDIDATES + Y_CANDIDATES, source="auto", description="Centroid coordinate columns."),
+        data_requirement("class", required=False, candidates=CLASS_CANDIDATES, source="auto", description="Optional class/phase column."),
+        data_requirement("area", required=False, candidates=AREA_CANDIDATES, source="auto", description="Optional particle-area column."),
+    ],
+)
 def particle_overlay_builder(
     mapping: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,

@@ -6,6 +6,7 @@ from geofig_engine.core.scale import Scale
 from geofig_engine.core.stat import StatIdentity
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 NPR_NNP_DEFAULTS: dict[str, Any] = {
@@ -17,6 +18,18 @@ NPR_NNP_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="npr_nnp",
+    summary="NPR vs NNP acid-rock-drainage classification plot.",
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("number",), description="NPR column.", layer="point"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="NNP column.", layer="point"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Point color grouping or constant.", layer="point"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Marker opacity column or constant.", layer="point"),
+    ],
+)
 def npr_nnp_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

@@ -117,6 +117,11 @@ factory functions for these legacy keys call the builders with
 the original mapping validation (for example, `histogram()` still requires
 `mapping["x"]`).
 
+For machine-readable mapping requirements, use
+[`describe_template`](engine.md#describetemplatetemplate--describetemplates)
+rather than scraping these tables; this documentation remains the human-facing
+contract.
+
 ---
 
 ## Generic templates
@@ -341,6 +346,35 @@ Returns a `FigureSpec` with a `GeomPolygon` (filled, light blue, black
 1.5-width edge) and a dashed `GeomLine` divider at x=0, plus `settings` that
 declare named y ticks (`Mg²⁺`, `Ca²⁺`, `Na⁺+K⁺`), a `secondary_y` axis
 (`SO₄²⁻`, `HCO₃⁻`, `Cl⁻`), absolute tick labels, and majortick styling.
+
+---
+
+## Front-service metadata
+
+A front-service can discover the per-template mapping contract without data or
+rendering:
+
+```python
+from geofig_engine import describe_template
+
+fields = describe_template("site_map")["template"]["mapping"]["fields"]
+```
+
+The seeded keys declare their contracts explicitly, so this call is fast and
+side-effect-free. Notable declarations:
+
+- `bivariate`, `boxplot_with_points`, and `timeseries` expose `x`/`y` as required
+  with `"x"`/`"y"` defaults plus optional visual channels.
+- `histogram` exposes only `x`, `color`, and `alpha`; bin-derived `y`/`width`
+  channels are deliberately hidden.
+- `pie` and `radar` expose their required category/value channels only.
+- `site_map` and `particle_overlay` publish auto-detection `candidates` for
+  coordinate, group, label, boundary, image, class, and area columns.
+- `piper` and `stiff` expose required data columns and no misleading layer
+  mappings; both disable iterator/facet capabilities.
+
+See [engine.md](engine.md#describetemplatetemplate--describetemplates) for the
+full envelope and field schema.
 
 ---
 

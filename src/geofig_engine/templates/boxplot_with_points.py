@@ -13,8 +13,21 @@ from __future__ import annotations
 from typing import Any
 
 from geofig_engine.templates.boxplot import boxplot_with_points
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
+@template_metadata(
+    name="boxplot_with_points",
+    summary="Box plot with overlaid jittered points sharing one mapping.",
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("category",), description="Grouping column for boxes and points.", layer="box"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Numeric value column.", layer="box"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Shared color grouping or constant.", layer="box"),
+        mapping_field("style", accepted_types=("category",), binding="column_or_value", description="Box line style.", layer="box"),
+        mapping_field("width", accepted_types=("number",), binding="column_or_value", description="Box width.", layer="box"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Opacity.", layer="box"),
+    ],
+)
 def boxplot_with_points_builder(
     mapping: dict[str, Any] | None = None,
     settings: dict[str, Any] | None = None,

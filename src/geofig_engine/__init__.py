@@ -6,7 +6,9 @@ A modular plotting engine for structured, multi-dimensional data visualization.
 Phase 15 interop M1 exposes the provider-driven declarative surface from the
 package root: ``build_template_specs`` (returns ``list[FigureSpec]`` without
 rendering), ``render_template`` (returns ``list[Figure]``), the ``TEMPLATES``
-registry (``register_template`` / ``get_template``), the provider protocol
+registry (``register_template`` / ``get_template``), data-free template
+descriptions (``describe_template`` / ``describe_templates``) for front services,
+the provider protocol
 (``DataProvider`` / ``DataFrameProvider`` / ``DatasetProvider``), and
 ``FigureGenerator`` / ``FigureSpec``. The dashboard snapshot helpers
 (``specs_to_dashboard_dict`` / ``specs_to_dashboard_json``) and patch helpers
@@ -26,11 +28,14 @@ warning; it warns at call time.
 from .engine.api import (
     TEMPLATES,
     build_template_specs,
+    describe_template,
+    describe_templates,
     get_template,
     register_template,
     render_template,
     render_template_legacy,
 )
+from .engine.template_description import template_metadata
 from .engine.generator import FigureGenerator
 from .provider import DataProvider, DataFrameProvider, DatasetProvider
 from .core.spec import FigureSpec
@@ -49,6 +54,9 @@ __all__ = [
     # Public
     "build_template_specs",
     "render_template",
+    "describe_template",
+    "describe_templates",
+    "template_metadata",
     "register_template",
     "get_template",
     "TEMPLATES",

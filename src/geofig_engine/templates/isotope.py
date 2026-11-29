@@ -17,6 +17,7 @@ from geofig_engine.data.geom_presets import get_geom_preset_registry
 from geofig_engine.data.validator import FunctionValidator
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 ISOTOPE_DEFAULTS: dict[str, Any] = {
@@ -75,6 +76,18 @@ def _load_functions(
         return []
 
 
+@template_metadata(
+    name="isotope",
+    summary="Isotope scatter plot with water-isotope reference lines.",
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("number",), description="δ18O value column.", layer="point"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="δD value column.", layer="point"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Point color grouping or constant.", layer="point"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Marker opacity column or constant.", layer="point"),
+    ],
+)
 def isotope_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,

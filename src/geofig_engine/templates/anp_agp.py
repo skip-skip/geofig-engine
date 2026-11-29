@@ -6,6 +6,7 @@ from geofig_engine.core.scale import Scale
 from geofig_engine.core.stat import StatIdentity
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
+from geofig_engine.engine.template_description import mapping_field, template_metadata
 
 
 ANP_AGP_DEFAULTS: dict[str, Any] = {
@@ -17,6 +18,18 @@ ANP_AGP_DEFAULTS: dict[str, Any] = {
 }
 
 
+@template_metadata(
+    name="anp_agp",
+    summary="ANP vs AGP classification plot with ratio reference lines.",
+    mapping_fields=[
+        mapping_field("x", required=True, default="x", accepted_types=("number",), description="AGP column.", layer="point"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), description="ANP column.", layer="point"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Point color grouping or constant.", layer="point"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Marker opacity column or constant.", layer="point"),
+    ],
+)
 def anp_agp_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,
