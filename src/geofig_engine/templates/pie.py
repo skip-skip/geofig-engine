@@ -29,8 +29,8 @@ PIE_DEFAULTS: dict[str, Any] = {
     summary="Pie chart built from category and value columns.",
     allow_additional=False,
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("category",), description="Category column.", layer="bar"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Value column.", layer="bar"),
+        mapping_field("x", required=True, default="x", accepted_types=("category",), label="Angle (theta)", proxies=("theta",), description="Category column used as the polar angle (theta).", layer="bar"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="Radius (r)", proxies=("r",), description="Value column used as the polar radius (r).", layer="bar"),
     ],
 )
 def pie_builder(

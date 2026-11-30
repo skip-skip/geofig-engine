@@ -8,13 +8,14 @@ inference fallback for builders without metadata.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import geofig_engine
 from geofig_engine import TEMPLATES, describe_template, describe_templates, register_template
-from geofig_engine.core.coord import CoordCartesian
+from geofig_engine.core.coord import CoordCartesian, CoordPolar
 from geofig_engine.core.geom import GeomPoint
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.stat import StatIdentity
@@ -28,6 +29,8 @@ from geofig_engine.engine.api import (
 from geofig_engine.engine.template_description import (
     TEMPLATE_DESCRIPTION_SCHEMA,
     TEMPLATE_DESCRIPTION_SCHEMA_VERSION,
+    TemplateDescription,
+    mapping_field,
     template_metadata,
     validate_template_description,
 )
@@ -82,11 +85,85 @@ class TestEnvelope:
         assert payload["engine_version"] == ENGINE_VERSION
         assert payload["template"]["key"] == "bivariate"
 
+    def test_schema_version_is_two(self):
+        assert TEMPLATE_DESCRIPTION_SCHEMA_VERSION == 2
+
     def test_validator_rejects_wrong_schema_version(self):
         payload = describe_template("bivariate")
-        payload["schema_version"] = 2
+        payload["schema_version"] = TEMPLATE_DESCRIPTION_SCHEMA_VERSION - 1
         with pytest.raises(ValueError, match="schema_version"):
             validate_template_description(payload)
+
+
+class TestMappingProxies:
+    def test_mapping_field_proxies_default_and_normalization(self):
+        field = mapping_field("x")
+        assert field.proxies == ()
+        assert field.to_dict()["proxies"] == []
+
+        single = mapping_field("x", proxies="theta")
+        assert single.proxies == ("theta",)
+
+        multiple = mapping_field("x", proxies=["theta", "angle"])
+        assert multiple.proxies == ("theta", "angle")
+        assert multiple.to_dict()["proxies"] == ["theta", "angle"]
+        json.dumps(multiple.to_dict(), allow_nan=False)
+
+    @pytest.mark.parametrize(
+        "proxies",
+        ["", 3, ["theta", ""], ["theta", 3], ["theta", "theta"]],
+    )
+    def test_invalid_proxy_values_raise(self, proxies):
+        with pytest.raises(ValueError, match="mapping proxy"):
+            mapping_field("x", proxies=proxies)
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            [mapping_field("x", proxies=("y",)), mapping_field("y")],
+            [mapping_field("x", proxies=("angle",)), mapping_field("y", proxies=("angle",))],
+            [mapping_field("x", proxies=("x",))],
+        ],
+    )
+    def test_proxy_collisions_are_rejected_at_declaration(self, fields):
+        with pytest.raises(ValueError, match="collides"):
+            TemplateDescription(name="collision", mapping_fields=fields)
+
+    def test_polar_templates_expose_proxies(self):
+        for key in ("pie", "radar"):
+            fields = _fields(key)
+            assert fields["x"]["key"] == "x"
+            assert fields["x"]["proxies"] == ["theta"]
+            assert fields["y"]["key"] == "y"
+            assert fields["y"]["proxies"] == ["r"]
+            payload = describe_template(key)
+            assert payload["template"]["source"] == "declared"
+            assert payload["template"]["complete"] is True
+            json.dumps(payload, allow_nan=False)
+
+    def test_only_polar_templates_expose_proxies(self):
+        proxied = {
+            descriptor["key"]
+            for descriptor in describe_templates()["templates"]
+            if any(field["proxies"] for field in descriptor["mapping"]["fields"])
+        }
+        assert proxied == {"pie", "radar"}
+
+    def test_descriptor_validator_requires_proxy_lists(self):
+        payload = describe_template("pie")
+        payload["template"]["mapping"]["fields"][0].pop("proxies")
+        with pytest.raises(ValueError, match="proxies"):
+            validate_template_description(payload)
+
+    def test_builder_without_metadata_has_no_inferred_proxies(self, registry_snapshot):
+        def polar_builder(mapping=None, settings=None, **_):
+            recipe = _simple_builder("polar_custom")(mapping, settings, **_)
+            return replace(recipe, coord=CoordPolar(theta="x"))
+
+        register_template("polar_custom", polar_builder)
+        descriptor = describe_template("polar_custom")["template"]
+        assert descriptor["source"] == "inferred"
+        assert all(not field["proxies"] for field in descriptor["mapping"]["fields"])
 
 
 class TestDeclaredContracts:

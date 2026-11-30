@@ -458,6 +458,50 @@ def _mapping_consumed(recipe: Any) -> bool:
     return bool(getattr(recipe, "mapping_consumed", False))
 
 
+def _declared_description(
+    key: str,
+    builder: Callable[..., Recipe],
+) -> TemplateDescription | None:
+    """Return declared metadata for a registry key without calling its builder."""
+    declared = _TEMPLATE_DESCRIPTIONS.get(key)
+    if declared is None:
+        declared = description_from_builder(builder, key=key)
+    return declared
+
+
+def _proxy_targets(description: TemplateDescription | None) -> dict[str, str]:
+    """Derive ``proxy -> canonical key`` from declared mapping fields only."""
+    if description is None:
+        return {}
+    return {
+        proxy: field.key
+        for field in description.mapping_fields
+        for proxy in field.proxies
+    }
+
+
+def _normalize_mapping_proxies(
+    mapping: dict[str, Any] | None,
+    proxy_targets: Mapping[str, str],
+) -> dict[str, Any] | None:
+    """Resolve declared proxy keys to canonical channels before recipe binding."""
+    if not mapping or not proxy_targets:
+        return mapping
+    normalized: dict[str, Any] = {}
+    bound_by: dict[str, str] = {}
+    for key, source in mapping.items():
+        canonical = proxy_targets.get(key, key)
+        previous = bound_by.get(canonical)
+        if previous is not None:
+            raise ValueError(
+                f"ambiguous mapping for channel {canonical!r}: {previous!r} and "
+                f"{key!r} both target it; supply one key per channel"
+            )
+        bound_by[canonical] = key
+        normalized[canonical] = source
+    return normalized
+
+
 def build_template_specs(
     data: pd.DataFrame | DataProvider | np.ndarray,
     template: str | FigureTemplate,
@@ -477,7 +521,8 @@ def build_template_specs(
             called with ``mapping``/``settings``, or a ``FigureTemplate`` /
             duck-typed recipe adapted via ``recipe_from``.
         mapping: Per-layer mapping override, merged over the recipe layers for
-            templates that do not consume it themselves.
+            templates that do not consume it themselves. Declared proxy keys are
+            normalized to canonical channels before the builder is called.
         settings: User settings merged on top of the recipe defaults (and
             passed to key builders as flat template-specific knobs).
         iterators: Optional dimension iterators for multi-figure expansion.
@@ -499,9 +544,17 @@ def build_template_specs(
     # 1. Coerce data → provider
     provider = _wrap_data(data)
 
-    # 2. Resolve template → recipe (registry key or FigureTemplate/recipe)
+    # 2. Resolve template → recipe (registry key or FigureTemplate/recipe).
+    #    Declared proxy keys are normalized before a key builder sees them so
+    #    mapping_consumed builders bind canonical channels themselves.
+    effective_mapping = mapping
     if isinstance(template, str):
-        recipe = recipe_from(get_template(template)(mapping=mapping, settings=settings))
+        builder = get_template(template)
+        declared = _declared_description(template, builder)
+        effective_mapping = _normalize_mapping_proxies(
+            mapping, _proxy_targets(declared)
+        )
+        recipe = recipe_from(builder(mapping=effective_mapping, settings=settings))
     else:
         recipe = recipe_from(template)
 
@@ -524,10 +577,10 @@ def build_template_specs(
                 f"frame; got {len(frame_pairs)}"
             )
         frame = frame_pairs[0][0]
-        specs = list(recipe.build_specs(frame, mapping, merged_settings, final_coord))
+        specs = list(recipe.build_specs(frame, effective_mapping, merged_settings, final_coord))
     else:
-        effective_mapping = None if _mapping_consumed(recipe) else mapping
-        layers = _apply_mapping_override(recipe.layers, effective_mapping)
+        recipe_mapping = None if _mapping_consumed(recipe) else effective_mapping
+        layers = _apply_mapping_override(recipe.layers, recipe_mapping)
         if isinstance(iterators, DimensionIterator):
             iterators = [iterators]
 
@@ -573,7 +626,8 @@ def render_template(
             called with ``mapping``/``settings``, or a ``FigureTemplate`` /
             duck-typed recipe adapted via ``recipe_from``.
         mapping: Per-layer mapping override, merged over the recipe layers for
-            templates that do not consume it themselves.
+            templates that do not consume it themselves. Declared proxy keys are
+            normalized to canonical channels before the builder is called.
         settings: User settings merged on top of the recipe defaults (and
             passed to key builders as flat template-specific knobs).
         iterators: Optional dimension iterators for multi-figure expansion.

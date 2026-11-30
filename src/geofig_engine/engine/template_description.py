@@ -20,7 +20,7 @@ from enum import Enum
 from typing import Any, Callable, Mapping
 
 TEMPLATE_DESCRIPTION_SCHEMA = "geofig-engine/template-description"
-TEMPLATE_DESCRIPTION_SCHEMA_VERSION = 1
+TEMPLATE_DESCRIPTION_SCHEMA_VERSION = 2
 
 _MAPPING_BINDINGS = frozenset({
     "column",
@@ -104,6 +104,30 @@ def _validate_bool(value: Any, name: str) -> bool:
     return value
 
 
+def _validate_proxies(value: Any) -> tuple[str, ...]:
+    proxies = tuple(
+        _validate_string(item, "mapping proxy") for item in _as_tuple(value)
+    )
+    if len(set(proxies)) != len(proxies):
+        raise ValueError("mapping proxy names must be unique within a field")
+    return proxies
+
+
+def _validate_mapping_field_collisions(fields: tuple[MappingField, ...]) -> None:
+    seen: dict[str, str] = {}
+    for field in fields:
+        entries = [(field.key, "canonical key")]
+        entries.extend((proxy, "proxy") for proxy in field.proxies)
+        for name, kind in entries:
+            owner = seen.get(name)
+            if owner is not None:
+                raise ValueError(
+                    f"mapping {kind} {name!r} collides with {owner}; "
+                    "mapping keys and proxies must be unique across a template"
+                )
+            seen[name] = f"{kind} {name!r} on field {field.key!r}"
+
+
 @dataclass(frozen=True)
 class MappingField:
     """One user-facing key accepted by ``render_template(mapping=...)``."""
@@ -118,6 +142,7 @@ class MappingField:
     candidates: tuple[str, ...] = ()
     description: str = ""
     layer: str | None = None
+    proxies: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_string(self.key, "mapping field key")
@@ -144,6 +169,7 @@ class MappingField:
             tuple(_validate_string(item, "candidate") for item in _as_tuple(self.candidates)),
         )
         object.__setattr__(self, "default", _json_safe(self.default, f"mapping.{self.key}.default"))
+        object.__setattr__(self, "proxies", _validate_proxies(self.proxies))
         if self.layer is not None:
             _validate_string(self.layer, "mapping field layer")
 
@@ -159,6 +185,7 @@ class MappingField:
             "candidates": list(self.candidates),
             "description": self.description,
             "layer": self.layer,
+            "proxies": list(self.proxies),
         }
 
 
@@ -277,6 +304,7 @@ class TemplateDescription:
             tuple(_validate_string(item, "note") for item in _as_tuple(self.notes)),
         )
         object.__setattr__(self, "mapping_fields", tuple(self.mapping_fields))
+        _validate_mapping_field_collisions(self.mapping_fields)
         object.__setattr__(self, "data_requirements", tuple(self.data_requirements))
         object.__setattr__(self, "setting_fields", tuple(self.setting_fields))
         if self.data_row_count is not None:
@@ -326,6 +354,7 @@ def mapping_field(
     candidates: tuple[str, ...] | list[str] = (),
     description: str = "",
     layer: str | None = None,
+    proxies: str | tuple[str, ...] | list[str] = (),
 ) -> MappingField:
     """Convenience constructor for :class:`MappingField`."""
     return MappingField(
@@ -339,6 +368,7 @@ def mapping_field(
         candidates=candidates,
         description=description,
         layer=layer,
+        proxies=proxies,
     )
 
 
@@ -563,6 +593,11 @@ def _validate_descriptor(descriptor: Any, seam: str) -> None:
             raise ValueError(f"{seam}.mapping.fields[{index}] is invalid")
         if not isinstance(item.get("required"), bool):
             raise ValueError(f"{seam}.mapping.fields[{index}].required must be a bool")
+        proxies = item.get("proxies")
+        if not isinstance(proxies, list) or not all(
+            isinstance(proxy, str) and proxy for proxy in proxies
+        ):
+            raise ValueError(f"{seam}.mapping.fields[{index}].proxies must be a list of strings")
     if not isinstance(descriptor["data"].get("requirements"), list):
         raise ValueError(f"{seam}.data.requirements must be a list")
     if not isinstance(descriptor["settings"].get("fields"), list):

@@ -6,6 +6,16 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
+## [Unreleased]
+
+### Added
+
+- **Template-scoped mapping proxies** (Phase 22): `MappingField.proxies` declares
+  alternative user-facing mapping keys that normalize to canonical channels
+  before a template builder runs, including `mapping_consumed=True` builders.
+  `pie` and `radar` expose `theta` for `x` and `r` for `y`. Template-description
+  schema is now version 2; descriptors publish `proxies` on every mapping field.
+
 ## [v0.6.0] - 2026-11-29
 
 ### Added

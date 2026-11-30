@@ -367,7 +367,10 @@ side-effect-free. Notable declarations:
   with `"x"`/`"y"` defaults plus optional visual channels.
 - `histogram` exposes only `x`, `color`, and `alpha`; bin-derived `y`/`width`
   channels are deliberately hidden.
-- `pie` and `radar` expose their required category/value channels only.
+- `pie` and `radar` expose their required category/value channels only, with
+  `theta` as a proxy for `x` and `r` as a proxy for `y`. These are accepted by
+  `mapping={"theta": ..., "r": ...}` and normalized to `x` / `y` before the
+  builder runs.
 - `site_map` and `particle_overlay` publish auto-detection `candidates` for
   coordinate, group, label, boundary, image, class, and area columns.
 - `piper` and `stiff` expose required data columns and no misleading layer

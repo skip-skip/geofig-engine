@@ -655,3 +655,17 @@ WP: `21_wp1_template_description_api` (complete). Shipped in v0.6.0; the version
 bump and tag are a separate release commit. No API removals or deprecations.
 
 ---
+
+## Phase 22 — Template-scoped mapping proxies (v0.7.0)
+
+Extends the Phase 21 mapping contract with per-template aliases so a polar
+template can describe canonical `x` / `y` channels as `theta` / `r`. Proxies are
+declared on `MappingField`, published in version-2 descriptions, and normalized
+to canonical keys before builders see the mapping, including builders that
+consume the mapping themselves. `pie` and `radar` are the first proof case;
+the wider domain catalog and removal of the unused typing enums are tracked in
+separate WPs. Target: next MINOR release (v0.7.0).
+
+WP: `22_wp1_mapping_proxy_names` (in progress).
+
+---

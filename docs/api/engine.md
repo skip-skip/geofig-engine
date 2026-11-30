@@ -199,7 +199,8 @@ detail = describe_template("histogram")["template"]
 catalog = describe_templates()["templates"]
 ```
 
-Each envelope carries `schema`, `schema_version`, and `engine_version`. A
+Each envelope carries `schema`, `schema_version`, and `engine_version`; the
+template-description schema version is currently **2**. A
 descriptor carries:
 
 - `key`, `name`, `recipe`, `summary`, `source`, `complete`, and `notes`
@@ -209,10 +210,26 @@ descriptor carries:
 - `capabilities.iterators` and `capabilities.facet`
 
 Mapping fields declare `key`, `label`, `required`, `default`, `binding`,
-`cardinality`, `accepted_types`, `candidates`, `description`, and `layer`.
-`required=True` means a usable binding is needed; `default` or an auto-detected
-`candidate` may satisfy it. `data.requirements` describes provider columns and
-shapes that are distinct from user mapping keys.
+`cardinality`, `accepted_types`, `candidates`, `description`, `layer`, and
+`proxies`. `required=True` means a usable binding is needed; `default` or an
+auto-detected `candidate` may satisfy it. `data.requirements` describes provider
+columns and shapes that are distinct from user mapping keys.
+
+`proxies` are template-scoped aliases for a canonical `key`. `pie` and `radar`
+declare `theta` for `x` and `r` for `y`, so both of these calls produce the same
+spec:
+
+```python
+from geofig_engine import build_template_specs
+
+build_template_specs(df, "pie", mapping={"theta": "cat", "r": "val"})
+build_template_specs(df, "pie", mapping={"x": "cat", "y": "val"})
+```
+
+Aliases are normalized to canonical keys before the builder is called, so
+`mapping_consumed=True` builders work too. Supplying both an alias and its
+canonical key, or two aliases for one key, raises `ValueError`. Proxies come
+only from declared metadata; a `CoordPolar` coord never implies one.
 
 Seeded builders return `source="declared"` and `complete=True` without calling
 the builder, reading data, or rendering. Third-party builders without metadata

@@ -28,8 +28,8 @@ RADAR_DEFAULTS: dict[str, Any] = {
     summary="Radar/star plot with normalized radial values.",
     allow_additional=False,
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("category",), description="Axis/category column.", layer="line"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Radial value column.", layer="line"),
+        mapping_field("x", required=True, default="x", accepted_types=("category",), label="Angle (theta)", proxies=("theta",), description="Axis/category column used as the polar angle (theta).", layer="line"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="Radius (r)", proxies=("r",), description="Radial value column used as the polar radius (r).", layer="line"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Optional series color grouping.", layer="line"),
     ],
 )

@@ -21,10 +21,17 @@ from geofig_engine import (
     TEMPLATES,
     build_template_specs,
     get_template,
+    register_template,
     render_template,
 )
+from geofig_engine.core.coord import CoordPolar
+from geofig_engine.core.geom import GeomPoint
+from geofig_engine.core.layer import Layer
 from geofig_engine.core.spec import FigureSpec
-from geofig_engine.engine.api import SpecRecipe, recipe_from
+from geofig_engine.core.stat import StatIdentity
+from geofig_engine.engine.api import SpecRecipe, TemplateRecipe, recipe_from
+from geofig_engine.engine.template_description import mapping_field, template_metadata
+from geofig_engine.serialize.converters import figure_spec_to_dict
 from geofig_engine.templates import (
     anp_agp,
     anp_agp_builder,
@@ -420,3 +427,90 @@ class TestLegacyVisualParity:
             figures[0].savefig(buffer, format="png")
             renders.append(buffer.getvalue())
         assert renders[0] == renders[1]
+
+
+class TestMappingProxyAliases:
+    @staticmethod
+    def _spec_dicts(template: str, mapping: dict):
+        return [
+            figure_spec_to_dict(spec)
+            for spec in build_template_specs(make_df(), template, mapping=mapping)
+        ]
+
+    @pytest.mark.parametrize(
+        "key,canonical",
+        [
+            ("pie", {"x": "cat", "y": "val"}),
+            ("radar", {"x": "x", "y": "y"}),
+        ],
+    )
+    def test_proxy_and_canonical_mappings_produce_identical_specs(self, key, canonical):
+        proxied = {
+            ("theta" if channel == "x" else "r"): source
+            for channel, source in canonical.items()
+        }
+        assert self._spec_dicts(key, proxied) == self._spec_dicts(key, canonical)
+
+    @pytest.mark.parametrize("key", ["pie", "radar"])
+    def test_canonical_mapping_still_works(self, key):
+        specs = build_template_specs(make_df(), key, mapping={"x": "x", "y": "y"})
+        assert len(specs) == 1
+        assert len(specs[0].layers) >= 1
+
+    @pytest.mark.parametrize(
+        "mapping",
+        [
+            {"x": "cat", "theta": "cat", "y": "val"},
+            {"theta": "cat", "x": "cat", "y": "val"},
+        ],
+    )
+    def test_proxy_plus_canonical_is_ambiguous(self, mapping):
+        with pytest.raises(ValueError, match="ambiguous mapping"):
+            build_template_specs(make_df(), "pie", mapping=mapping)
+
+    def test_two_proxies_for_one_key_are_ambiguous(self):
+        @template_metadata(
+            name="custom_proxy",
+            mapping_fields=[
+                mapping_field("x", required=True, default="x", proxies=("theta", "angle")),
+                mapping_field("y", required=True, default="y", proxies=("r",)),
+            ],
+        )
+        def builder(mapping=None, settings=None, **_):
+            return TemplateRecipe(
+                name="custom_proxy",
+                layers=[
+                    Layer(
+                        geom=GeomPoint(),
+                        stat=StatIdentity(),
+                        mapping={"x": mapping["x"], "y": mapping["y"]},
+                    )
+                ],
+                mapping_consumed=True,
+            )
+
+        register_template("custom_proxy", builder)
+        try:
+            with pytest.raises(ValueError, match="ambiguous mapping"):
+                build_template_specs(
+                    make_df(), "custom_proxy", mapping={"theta": "x", "angle": "y"}
+                )
+        finally:
+            TEMPLATES.pop("custom_proxy", None)
+
+    def test_direct_polar_recipe_does_not_infer_proxies(self):
+        frame = make_df()
+        recipe = TemplateRecipe(
+            name="direct_polar",
+            layers=[
+                Layer(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    mapping={"x": "x", "y": "y"},
+                )
+            ],
+            coord=CoordPolar(theta="x"),
+        )
+        specs = build_template_specs(frame, recipe, mapping={"theta": "y"})
+        assert list(specs[0].layers[0].visual_mapping["x"]) == list(frame["x"])
+        assert list(specs[0].layers[0].visual_mapping["y"]) == list(frame["y"])
