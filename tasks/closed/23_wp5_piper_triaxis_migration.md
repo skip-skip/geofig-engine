@@ -1,6 +1,6 @@
 # Migrate Piper to generic triaxis child plans
 
-**Status**: open
+**Status**: complete
 **Phase**: 23
 **Version target**: v0.8.0
 **Dependencies**: `23_wp2_triaxis_coord_and_renderer.md`, `23_wp3_layer_scoped_mapping_metadata.md`, `23_wp4_unified_recipe_model.md`
