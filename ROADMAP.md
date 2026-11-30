@@ -152,8 +152,10 @@ the child's `LinkTransform`, rotated per `label_policy`). Declared as structured
 - **Serialization + validation** — `_settings_from_dict` restores tuple-valued
   `secondary_x`/`secondary_y` `range` entries after JSON; `_validate_secondary_settings`
   enforces the declaration shape on `FigureSpec` construction.
-- **Type-system hardening** — `x2` added to `ALLOWED_TARGETS`, `Channel`, and
-  `Mapping` (mirroring `y2`) so both twin-axis channels are first-class.
+- **Type-system hardening (historical)** — `x2` was added to `ALLOWED_TARGETS`,
+  `Channel`, and `Mapping` (mirroring `y2`) so both twin-axis channels were
+  first-class. The unused shared `Channel` / `Mapping` enums were later removed
+  in Phase 22; `geofig_engine.core.geom.Channel` remains authoritative.
 - **World limits** — `_children_world_limits` now includes `x2`/`y2` series
   (mapped to local coords) in the world-bounding-box computation.
 - **849 tests pass**

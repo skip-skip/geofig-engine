@@ -13,7 +13,7 @@ from typing import Any, Callable, Sequence
 
 import pandas as pd
 
-from geofig_engine.core.attribute_mapping import SourceType, resolve_source
+from geofig_engine.core.attribute_mapping import resolve_source
 from geofig_engine.core.coord import Coord, CoordCartesian
 from geofig_engine.core.dataset import Dataset
 from geofig_engine.core.facet import Facet, FacetNull
@@ -28,7 +28,6 @@ from geofig_engine.renderers.base import BaseRenderer
 from geofig_engine.renderers.matplotlib.legend import LegendAccumulator
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.validation import validate_dict
-from geofig_engine.utils.typing import Mapping
 
 
 def _normalize_point_size(value: Any) -> float | None:
@@ -344,76 +343,6 @@ class FigureEngine:
         """Build a summary mappings dict (delegates to the shared helper)."""
         return summarize_mappings(layers, layer_specs)
 
-    # ------------------------------------------------------------------
-    # Old resolve helpers
-    # ------------------------------------------------------------------
-
-    def _align_required_mappings(
-        self,
-        mappings: dict[Mapping, SourceType],
-        required_keys: tuple[Mapping, ...],
-    ) -> dict[Mapping, SourceType]:
-        """
-        Align required mappings by broadcasting single values.
-        """
-        lengths = {}
-        for key in required_keys:
-            value = mappings.get(key)
-            if isinstance(value, list):
-                lengths[key] = len(value)
-            elif isinstance(value, str):
-                lengths[key] = 1
-            else:
-                lengths[key] = 1
-        unique_lengths = set(lengths.values())
-        if len(unique_lengths) == 1:
-            target_len = unique_lengths.pop()
-        else:
-            non_one_lengths = {l for l in unique_lengths if l != 1}
-            if len(non_one_lengths) > 1:
-                raise ValueError(
-                    f"Dimension mismatch in required mappings: {lengths}"
-                )
-            target_len = max(non_one_lengths) if non_one_lengths else 1
-        aligned = {}
-        for key, value in mappings.items():
-            if key in required_keys:
-                if isinstance(value, list):
-                    if len(value) == target_len:
-                        aligned[key] = value
-                    elif len(value) == 1:
-                        aligned[key] = value * target_len
-                    else:
-                        raise ValueError(
-                            f"Cannot align mapping '{key}' of length {len(value)} "
-                            f"to target length {target_len}"
-                        )
-                else:
-                    aligned[key] = [value] * target_len
-            else:
-                aligned[key] = value
-        return aligned
-
-    def _resolve_mappings(
-        self,
-        dataset: Dataset,
-        mappings: dict[Mapping, SourceType],
-        context: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Convert Mapping enum keys to string names and resolve sources."""
-        resolved: dict[str, Any] = {}
-
-        for mapping_enum, source in mappings.items():
-            mapping_name = mapping_enum.value.name
-            resolved[mapping_name] = resolve_source(
-                source,
-                dataset,
-                strict=self.config.strict,
-                context=context,
-            )
-
-        return resolved
-    
     def _resolve_settings(
         self, 
         settings: dict[str, Any],

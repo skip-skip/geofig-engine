@@ -22,6 +22,14 @@ than the next MAJOR** (>= 1.0.0).
   `longitude` / `latitude`, and `centroid_x` / `centroid_y`). Canonical keys and
   rendering behavior are unchanged.
 
+### Removed
+
+- **Unused mapping enums** (Phase 22): removed `Channel`, `MappingData`, and
+  `Mapping` from `geofig_engine.utils.typing` along with their dead private
+  helpers in `engine/generator.py`. `geofig_engine.core.geom.Channel` remains
+  the authoritative geom channel enum, and mapping contracts use `MappingField`
+  from `engine.template_description`.
+
 ## [v0.6.0] - 2026-11-29
 
 ### Added

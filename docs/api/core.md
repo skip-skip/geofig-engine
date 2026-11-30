@@ -34,16 +34,12 @@ from geofig_engine import core as g
 | `SourceType` | `DimensionSelector \| str \| Sequence[str] \| Any` — anything a mapping channel may point at (a selector, a column name, a list of column names, or a constant). |
 | `Selector` | `str \| Sequence[str] \| Dict[str, Any]` — selector shorthand used by `DimensionSelector`. |
 | `DimensionsMap` | `Dict[str, Dimension]`. |
-| `Channel` (enum) | Visual channels whose `.value` matches mapping keys: `x`, `y`, `x2`, `y2`, `color`, `marker`, `size`, `style`, `alpha`, `width`. |
 | `ALLOWED_TARGETS` | `{"x","y","x2","y2","color","marker","size","style","alpha","width"}` — valid `AttributeMapping.target` values. |
 | `VISUAL_ATTRIBUTES` | Alias of `ALLOWED_TARGETS`. |
-| `Mapping` (enum) | Declares each semantic mapping (`X`, `Y`, `X2`, `Y2`, `COLOR`, `MARKER`, `SIZE`, `STYLE`, `ALPHA`, `WIDTH`, `OXYGEN_18`, `DEUTERIUM`) with its `MappingData` (name, channel, allowed types, alignment requirement, required flag). |
-| `MappingData` | Frozen dataclass: `name`, `channel`, `allowed_types`, `enforce_alignment`, `required`. |
 | Validation constants | `MAX_TEMPLATE_NAME_LENGTH = 100`, `MAX_DIMENSION_NAME_LENGTH = 100`, `MAX_STRING_LENGTH = 1000`. |
 
-The geom-level channel enum is `geofig_engine.core.geom.Channel` (see
-[Geoms](#geoms)); it adds `label`, `func`, `ymin`, `ymax`, `xmin`, `xmax`,
-`angle`, and `bbox` beyond the visual-channel enum above.
+`geofig_engine.core.geom.Channel` is the authoritative geom channel enum; see
+[Geoms](#geoms) for its values and the geoms that use them.
 
 ---
 
