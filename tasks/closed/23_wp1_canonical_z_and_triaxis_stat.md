@@ -1,6 +1,6 @@
 # Canonical z channel and triaxis normalization stat
 
-**Status**: open
+**Status**: complete
 **Phase**: 23
 **Version target**: v0.8.0
 **Dependencies**: `22_wp1_mapping_proxy_names.md`, `22_wp2_remove_deprecated_typing_enums.md`, `22_wp3_proxy_catalog.md`
