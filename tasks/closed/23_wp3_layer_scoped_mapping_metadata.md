@@ -1,6 +1,6 @@
 # Layer-scoped mapping metadata
 
-**Status**: open
+**Status**: complete
 **Phase**: 23
 **Version target**: v0.8.0
 **Dependencies**: `23_wp1_canonical_z_and_triaxis_stat.md`
