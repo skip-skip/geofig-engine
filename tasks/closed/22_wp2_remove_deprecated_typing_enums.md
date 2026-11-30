@@ -1,6 +1,6 @@
 # Remove unused utils.typing mapping enums
 
-**Status**: open
+**Status**: complete
 **Phase**: 22
 **Version target**: v0.7.0
 **Dependencies**: `22_wp1_mapping_proxy_names.md`, `22_wp3_proxy_catalog.md`
