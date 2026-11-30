@@ -691,6 +691,9 @@ WP: `23_wp1_canonical_z_and_triaxis_stat` (complete),
 driven `_draw_triaxis_frame`, and a seeded `triaxis` key with `a`/`b`/`c`
 proxies), `23_wp3_layer_scoped_mapping_metadata` (complete; schema v3 with
 `qualified_key`, duplicate canonical keys across layers, and layer-aware
-qualified/proxy binding).
+qualified/proxy binding), `23_wp4_unified_recipe_model` (complete; `Recipe is
+TemplateRecipe`, one `build_recipe_specs(recipe, BuildContext)` path, plan value
+objects, and a call-time-warning `SpecRecipe` wrapper removed no earlier than
+1.0.0).
 
 ---

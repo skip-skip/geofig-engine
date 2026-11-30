@@ -170,16 +170,19 @@ class TestRecipeFrom:
         )
         assert recipe_from(recipe) is recipe
 
-    def test_dict_recipe_passes_through_unchanged(self):
+    def test_dict_recipe_normalized(self):
         recipe_dict = {
             "name": "t",
             "layers": [sample_layer()],
             "coord": CoordCartesian(),
             "default_settings": {"grid": True},
         }
-        assert recipe_from(recipe_dict) is recipe_dict
+        recipe = recipe_from(recipe_dict)
+        assert isinstance(recipe, TemplateRecipe)
+        assert recipe.name == "t"
+        assert recipe.default_settings == {"grid": True}
 
-    def test_duck_object_recipe_passes_through(self):
+    def test_duck_object_recipe_normalized(self):
         class DuckRecipe:
             name = "t"
             layers = [sample_layer()]
@@ -187,7 +190,9 @@ class TestRecipeFrom:
             default_settings = {}
 
         duck = DuckRecipe()
-        assert recipe_from(duck) is duck
+        recipe = recipe_from(duck)
+        assert isinstance(recipe, TemplateRecipe)
+        assert recipe.name == "t"
 
     def test_rejects_non_recipe(self):
         with pytest.raises(TypeError):

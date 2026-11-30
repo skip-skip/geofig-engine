@@ -284,7 +284,10 @@ class TestLegacyRegistryKeys:
     def test_spec_recipe_key_returns_spec_recipe(self, key):
         recipe = get_template(key)()
         assert isinstance(recipe, SpecRecipe)
-        assert recipe_from(recipe) is recipe
+        normalized = recipe_from(recipe)
+        assert isinstance(normalized, TemplateRecipe)
+        assert normalized.name == recipe.name
+        assert normalized._plan is not None
 
     def test_recipe_from_error_mentions_spec_recipe(self):
         with pytest.raises(TypeError, match="SpecRecipe"):

@@ -748,13 +748,30 @@ Pipeline template keys (referenced by `VisualizationEncoding.template`):
 
 The legacy keys (`histogram`, `pie`, `radar`, `timeseries`, `isotope`,
 `npr_nnp`, `anp_agp`, `nagph_nag`, `piper`, `stiff`) are seeded directly to
-native `*_builder` callables. The eight layer templates return duck-typed
-`TemplateRecipe`s consumed by `FigureGenerator`; `piper` and `stiff` return
-first-class `SpecRecipe`s that build linked/composite `FigureSpec`s and then
-reuse the normal renderer/legend/savedir path (without `iterators`/`facet`).
+native `*_builder` callables. Every builder shape normalizes to the **unified**
+`TemplateRecipe` (`Recipe` is an alias) and runs through one
+`build_recipe_specs(recipe, BuildContext)` path; `piper` and `stiff` still
+return the deprecated `SpecRecipe` wrapper in Phase 23 WP4, adapted to a private
+`SpecPlan` (direct migration is WP5 / WP6). The optional plan hooks `derived`
+(`DerivedStep`), `children` (`ChildPlan`), and `settings_from_data` cover
+derived columns, nested linked axes, and data-derived structural settings
+without a second public recipe type. Unsupported `iterators` / `facet` errors
+come from `TemplateDescription.capabilities`, not the recipe type.
 `FigureTemplate` factories and scalar/spec-builder functions remain supported
 compatibility surfaces; the deprecated `legacy_adapter` shim is retained but
 is no longer used for registry seeding and is removed no earlier than 1.0.0.
+
+Unified recipe model (Phase 23 WP4, v0.8.0):
+
+- `geofig_engine.engine.recipe_plan` defines `BuildContext` (provider, normalized
+  `mapping`, merged `settings`, effective `coord`, `iterators`, `facet`),
+  `LayerPlan`, `DerivedStep`, `ChildPlan`, and `SpecPlan`.
+- `recipe_from()` normalizes `TemplateRecipe`, the deprecated `SpecRecipe`,
+  `FigureTemplate`, and duck-typed recipes to `TemplateRecipe`.
+- `build_template_specs()` builds exactly one `BuildContext` and delegates to
+  `build_recipe_specs()` once; there is no type branch on `SpecRecipe`.
+- `SpecRecipe` warns at construction (`DeprecationWarning`) and is removed no
+  earlier than geofig-engine 1.0.0.
 
 Optional extras (pyproject):
 

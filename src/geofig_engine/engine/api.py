@@ -3,11 +3,12 @@ Declarative API: template registry + recipe shape + canonical ``render_template`
 (Phase 15 — interoperability M1).
 
 The exported ``TEMPLATES`` registry maps a template key to a builder callable
-that returns either a duck-typed **template recipe** (``name`` / ``layers`` /
-``coord`` / ``default_settings``) or a :class:`SpecRecipe` for composite
-templates. Native builders own the legacy factory set; the ``FigureTemplate``
-factories remain compatibility wrappers and are still adapted via
-``recipe_from`` when passed directly.
+that returns a duck-typed **template recipe** (``name`` / ``layers`` /
+``coord`` / ``default_settings``). Native builders own the legacy factory set;
+the ``FigureTemplate`` factories remain compatibility wrappers and are still
+adapted via ``recipe_from`` when passed directly. Every recipe shape normalizes
+to the unified :class:`TemplateRecipe`; the deprecated :class:`SpecRecipe`
+wrapper adapts to a private plan (removed no earlier than 1.0.0).
 
 ``build_template_specs`` exposes the spec-construction half of that pipeline
 without instantiating a renderer. ``describe_template`` exposes the versioned,
@@ -16,16 +17,16 @@ which fields to show. ``render_template`` is the **one canonical
 rendering entry point**: it coerces raw ``pandas.DataFrame``/ndarray input into
 a ``DataProvider``, resolves the template key or object to a recipe, merges
 ``mapping``/``coord``/``settings`` overrides on top of the recipe defaults, and
-hands layer recipes to a ``FigureGenerator`` (``15_wp3``) or spec recipes
-directly to the renderer (``18.4``). It returns ``list[Figure]`` — the old
-``(specs, figures, legend_fig)`` tuple form lives in the legacy path
-(``render_template_legacy``, ``15_wp5``).
+hands one ``BuildContext`` to the generator's unified build path. It returns
+``list[Figure]`` — the old ``(specs, figures, legend_fig)`` tuple form lives in
+the legacy path (``render_template_legacy``, ``15_wp5``).
 
 This module never imports ``geodata`` or ``geochemmodel``.
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -34,12 +35,18 @@ import numpy as np
 import pandas as pd
 
 from geofig_engine.core.coord import Coord, CoordCartesian
-from geofig_engine.core.facet import Facet, FacetNull
+from geofig_engine.core.facet import Facet
 from geofig_engine.core.iterator import DimensionIterator
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.engine.entry import render_template_legacy
-from geofig_engine.engine.generator import FigureGenerator
+from geofig_engine.engine.generator import build_recipe_specs
+from geofig_engine.engine.recipe_plan import (
+    BuildContext,
+    ChildPlan,
+    DerivedStep,
+    SpecPlan,
+)
 from geofig_engine.provider import DataProvider, DataFrameProvider
 from geofig_engine.renderers.matplotlib.legend import LegendAccumulator
 from geofig_engine.engine.template_description import (
@@ -79,33 +86,40 @@ DEFAULT_TEMPLATE_MAPPING: dict[str, str] = {"x": "x", "y": "y"}
 
 @dataclass(frozen=True)
 class TemplateRecipe:
-    """Canonical template recipe shape returned by template builders.
+    """Unified template recipe returned by every template builder.
 
     A recipe carries everything ``render_template`` needs to build specs:
     ``name`` (registry key), ``layers`` (Layer list), ``coord`` (the
     coordinate system), and ``default_settings`` (renderer defaults).
     ``mapping_consumed`` marks builders that already bound the user mapping
     into their layers/stats, so the generic override pass is skipped for them.
-    Missing *required channels* are **not** validated here — that check
-    happens lazily at spec-build time (see ``15_wp3`` / ``15_wp4``).
+    Plan hooks (``derived`` / ``children`` / ``settings_from_data``) are
+    optional and unused by the seeded templates. Missing *required channels*
+    are **not** validated here — that check happens lazily at spec-build time
+    (see ``15_wp3`` / ``15_wp4``).
     """
 
     name: str
-    layers: list[Layer]
+    layers: list[Layer] = field(default_factory=list)
     coord: Coord = field(default_factory=CoordCartesian)
     default_settings: dict[str, Any] = field(default_factory=dict)
     mapping_consumed: bool = False
+    derived: tuple[DerivedStep, ...] = ()
+    children: tuple[ChildPlan, ...] = ()
+    settings_from_data: (
+        Callable[[BuildContext, Mapping[str, pd.DataFrame]], Mapping[str, Any] | None]
+        | None
+    ) = None
+    _plan: SpecPlan | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
 class SpecRecipe:
-    """Recipe for composite templates that emit ``FigureSpec`` objects directly.
+    """Deprecated composite-recipe wrapper (removed no earlier than 1.0.0).
 
-    Linked-axes builders (``piper`` / ``stiff``) cannot be flattened into layer
-    recipes without moving data-derived spec math into the renderer. A
-    ``SpecRecipe`` keeps the ``Data -> Spec -> Render`` boundary intact: the
-    builder receives the coerced provider frame plus resolved overrides and
-    returns the specs for the renderer.
+    Kept callable for builders that still return it; :func:`recipe_from`
+    normalizes it into a :class:`TemplateRecipe` carrying a private
+    :class:`~geofig_engine.engine.recipe_plan.SpecPlan`.
     """
 
     name: str
@@ -120,8 +134,25 @@ class SpecRecipe:
         list[FigureSpec],
     ]
 
+    def __post_init__(self) -> None:
+        warnings.warn(
+            "SpecRecipe is deprecated and will be removed no earlier than "
+            "geofig-engine 1.0.0; return a TemplateRecipe with a SpecPlan instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
-Recipe = TemplateRecipe | SpecRecipe
+    def to_recipe(self) -> TemplateRecipe:
+        """Adapt this wrapper to the unified recipe class."""
+        return TemplateRecipe(
+            name=self.name,
+            default_settings=dict(self.default_settings),
+            _plan=SpecPlan(name=self.name, build_specs=self.build_specs),
+        )
+
+
+#: Public unified recipe type (``SpecRecipe`` is a deprecated compatibility shim).
+Recipe = TemplateRecipe
 
 
 def _is_recipe(obj: Any) -> bool:
@@ -133,18 +164,40 @@ def _is_recipe(obj: Any) -> bool:
     )
 
 
-def recipe_from(template_or_recipe: Any) -> Recipe:
-    """Normalize a template builder result to a recipe.
+def _coerce_recipe(obj: Any) -> TemplateRecipe:
+    """Build a :class:`TemplateRecipe` from a duck-typed recipe object/dict."""
+    if isinstance(obj, Mapping):
+        return TemplateRecipe(
+            name=obj["name"],
+            layers=list(obj.get("layers") or []),
+            coord=obj.get("coord") or CoordCartesian(),
+            default_settings=dict(obj.get("default_settings") or {}),
+            mapping_consumed=bool(obj.get("mapping_consumed", False)),
+        )
+    return TemplateRecipe(
+        name=obj.name,
+        layers=list(getattr(obj, "layers", None) or []),
+        coord=getattr(obj, "coord", None) or CoordCartesian(),
+        default_settings=dict(getattr(obj, "default_settings", None) or {}),
+        mapping_consumed=bool(getattr(obj, "mapping_consumed", False)),
+    )
 
-    - ``TemplateRecipe`` and ``SpecRecipe`` instances pass through unchanged.
+
+def recipe_from(template_or_recipe: Any) -> Recipe:
+    """Normalize a recipe shape to the unified :class:`TemplateRecipe`.
+
+    - ``TemplateRecipe`` instances pass through unchanged.
+    - Deprecated ``SpecRecipe`` instances are adapted to a recipe carrying a
+      private ``SpecPlan`` (the wrapper already warned at construction).
+    - ``FigureTemplate`` objects are adapted (layers / coord / default settings
+      / name are copied over).
     - Any other duck-typed recipe (e.g. a plain dict exposing
-      ``name``/``layers``/``coord``/``default_settings``) passes through
-      unchanged.
-    - ``FigureTemplate`` objects are adapted to a ``TemplateRecipe`` (their
-      layers / coord / default settings / name are copied over).
+      ``name``/``layers``/``coord``/``default_settings``) is coerced.
     """
-    if isinstance(template_or_recipe, (TemplateRecipe, SpecRecipe)):
+    if isinstance(template_or_recipe, TemplateRecipe):
         return template_or_recipe
+    if isinstance(template_or_recipe, SpecRecipe):
+        return template_or_recipe.to_recipe()
     if isinstance(template_or_recipe, FigureTemplate):
         return TemplateRecipe(
             name=template_or_recipe.name,
@@ -153,10 +206,10 @@ def recipe_from(template_or_recipe: Any) -> Recipe:
             default_settings=dict(template_or_recipe.default_settings),
         )
     if _is_recipe(template_or_recipe):
-        return template_or_recipe
+        return _coerce_recipe(template_or_recipe)
     raise TypeError(
-        "Expected a TemplateRecipe, a SpecRecipe, a duck-typed recipe "
-        "(name/layers/coord/default_settings), or a FigureTemplate; got "
+        "Expected a TemplateRecipe, a deprecated SpecRecipe, a duck-typed "
+        "recipe (name/layers/coord/default_settings), or a FigureTemplate; got "
         f"{type(template_or_recipe).__name__}"
     )
 
@@ -265,14 +318,14 @@ def _description_envelope(
 
 def _infer_description_from_recipe(recipe: Any, key: str) -> TemplateDescription:
     """Best-effort contract for builders that do not declare metadata."""
-    if isinstance(recipe, SpecRecipe):
+    if getattr(recipe, "_plan", None) is not None:
         return TemplateDescription(
             name=key,
             summary="Composite spec recipe; no declarative layer mapping contract is available.",
             recipe="spec",
             complete=False,
             notes=(
-                "SpecRecipe builders must declare template_metadata to expose mapping "
+                "Spec recipe builders must declare template_metadata to expose mapping "
                 "fields; only data requirements can be inferred here.",
             ),
             capabilities={"iterators": False, "facet": False},
@@ -609,9 +662,11 @@ def build_template_specs(
         settings: User settings merged on top of the recipe defaults (and
             passed to key builders as flat template-specific knobs).
         iterators: Optional dimension iterators for multi-figure expansion.
-            Not supported by ``SpecRecipe`` templates (``piper`` / ``stiff``).
+            Unsupported when the template declares ``iterators: False`` (for
+            example ``piper`` / ``stiff``).
         facet: Optional facet spec; stamped on each spec for renderer-side
-            panel expansion. Not supported by ``SpecRecipe`` templates.
+            panel expansion. Unsupported when the template declares
+            ``facet: False``.
         coord: Overrides the recipe coord when given.
 
     Returns:
@@ -620,21 +675,24 @@ def build_template_specs(
     Raises:
         KeyError: Unknown template key (message lists the available keys).
         TypeError: Unsupported ``data`` or ``template`` type.
-        ValueError: Unsupported ``iterators`` / ``facet`` with a ``SpecRecipe``,
-            or missing required channels at spec-build time (informative
-            message, not a traceback into generator internals).
+        ValueError: Unsupported ``iterators`` / ``facet`` for the template's
+            declared capabilities, or missing required channels at spec-build
+            time (informative message, not a traceback into generator
+            internals).
     """
     # 1. Coerce data → provider
     provider = _wrap_data(data)
 
-    # 2. Resolve template → recipe (registry key or FigureTemplate/recipe).
-    #    Declared canonical, qualified, and proxy keys are resolved before a
-    #    key builder sees them so mapping_consumed builders bind canonical
-    #    channels themselves.
+    # 2. Resolve template → unified recipe. Declared canonical, qualified, and
+    #    proxy keys are resolved before a key builder sees them so
+    #    mapping_consumed builders bind canonical channels themselves.
     effective_mapping = mapping
     global_mapping: dict[str, Any] | None = mapping
     scoped_mapping: dict[str, dict[str, Any]] = {}
+    declared: TemplateDescription | None = None
+    template_key: str | None = None
     if isinstance(template, str):
+        template_key = template
         builder = get_template(template)
         declared = _declared_description(template, builder)
         global_mapping, scoped_mapping = _resolve_mapping(mapping, declared)
@@ -642,48 +700,56 @@ def build_template_specs(
         recipe = recipe_from(builder(mapping=effective_mapping, settings=settings))
     else:
         recipe = recipe_from(template)
+        template_key = getattr(recipe, "name", None)
 
-    # 3. Merge user overrides with recipe defaults. Native builders already
-    #    bound the mapping into their stats/layers, so skip the generic pass.
-    merged_settings = {**recipe.default_settings, **(settings or {})}
-    final_coord = coord if coord is not None else getattr(recipe, "coord", None)
-
-    generator: FigureGenerator | None = None
-    if isinstance(recipe, SpecRecipe):
-        if iterators or facet is not None:
-            raise ValueError(
-                f"Unsupported combination: 'iterators' and 'facet' are not "
-                f"supported for spec recipe '{recipe.name}' in v0.4.0"
-            )
-        frame_pairs = provider.expand(None)
-        if len(frame_pairs) != 1:
-            raise ValueError(
-                f"Spec recipe '{recipe.name}' requires exactly one provider "
-                f"frame; got {len(frame_pairs)}"
-            )
-        frame = frame_pairs[0][0]
-        specs = list(recipe.build_specs(frame, effective_mapping, merged_settings, final_coord))
-    else:
-        recipe_mapping = None if _mapping_consumed(recipe) else global_mapping
-        layers = _apply_mapping_override(recipe.layers, recipe_mapping, scoped_mapping)
-        if isinstance(iterators, DimensionIterator):
-            iterators = [iterators]
-
-        # 4. Compose the provider-driven generator
-        generator = FigureGenerator(
-            provider=provider,
-            layers=layers,
-            coord=final_coord,
-            facet=facet if facet is not None else FacetNull(),
-            settings=merged_settings,
-            iterators=iterators,
+    # 3. Capability errors come from declared metadata (or the inferred
+    #    contract), never from the recipe type.
+    capabilities = (
+        dict(declared.capabilities)
+        if declared is not None
+        else dict(
+            _infer_description_from_recipe(
+                recipe, template_key or recipe.name
+            ).capabilities
+        )
+    )
+    if iterators and not capabilities.get("iterators", True):
+        raise ValueError(
+            f"Unsupported combination: 'iterators' are not supported for "
+            f"template '{template_key or recipe.name}' in v0.4.0 "
+            "(declared capability)"
+        )
+    if facet is not None and not capabilities.get("facet", True):
+        raise ValueError(
+            f"Unsupported combination: 'facet' is not supported for template "
+            f"'{template_key or recipe.name}' in v0.4.0 (declared capability)"
         )
 
-    # 5. Build specs — missing required channels raise the informative
-    #    spec-build error here (lazy default resolution, no eager validation)
-    if generator is not None:
-        specs = generator.build_specs()
-    return specs
+    # 4. Merge user overrides with recipe defaults. Native builders already
+    #    bound the mapping into their stats/layers, so skip the generic pass.
+    merged_settings = {**recipe.default_settings, **(settings or {})}
+    final_coord = coord if coord is not None else recipe.coord
+    if recipe._plan is None:
+        recipe_mapping = None if recipe.mapping_consumed else global_mapping
+        recipe = replace(
+            recipe,
+            layers=_apply_mapping_override(
+                recipe.layers, recipe_mapping, scoped_mapping
+            ),
+        )
+
+    # 5. Build one context and delegate to the single generator build path.
+    if isinstance(iterators, DimensionIterator):
+        iterators = [iterators]
+    context = BuildContext(
+        provider=provider,
+        mapping=dict(effective_mapping or {}),
+        settings=merged_settings,
+        coord=final_coord,
+        iterators=tuple(iterators) if iterators else None,
+        facet=facet,
+    )
+    return build_recipe_specs(recipe, context)
 
 
 def render_template(
@@ -717,11 +783,12 @@ def render_template(
         settings: User settings merged on top of the recipe defaults (and
             passed to key builders as flat template-specific knobs).
         iterators: Optional dimension iterators for multi-figure expansion.
-            Not supported by ``SpecRecipe`` templates (``piper`` / ``stiff``).
+            Unsupported when the template declares ``iterators: False`` (for
+            example ``piper`` / ``stiff``).
         facet: Optional facet spec; splits the data into panels within a
             single figure (renderer-side). One figure per iterator
-            combination, each containing the full facet panel grid. Not
-            supported by ``SpecRecipe`` templates.
+            combination, each containing the full facet panel grid.
+            Unsupported when the template declares ``facet: False``.
         coord: Overrides the recipe coord when given.
         savedir: If provided, each figure is persisted as a PNG using the
             legacy naming convention (zero-padded index + iterator key parts),
@@ -737,9 +804,9 @@ def render_template(
         KeyError: Unknown template key (message lists the available keys).
         TypeError: Unsupported ``data`` or ``template`` type.
         ValueError: Unsupported ``renderer_name``, unsupported ``iterators`` /
-            ``facet`` with a ``SpecRecipe``, or missing required channels at
-            spec-build time (informative message, not a traceback into
-            generator internals).
+            ``facet`` for the template's declared capabilities, or missing
+            required channels at spec-build time (informative message, not a
+            traceback into generator internals).
     """
     specs = build_template_specs(
         data=data,

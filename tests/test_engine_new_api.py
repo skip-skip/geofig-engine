@@ -22,7 +22,14 @@ from geofig_engine.core.stat import StatIdentity, StatFn, StatTriaxisFractions
 from geofig_engine.engine import FigureEngine
 from geofig_engine.engine import api as engine_api
 from geofig_engine.engine.api import TemplateRecipe, build_template_specs
-from geofig_engine.engine.generator import FigureGenerator
+from geofig_engine.engine.generator import FigureGenerator, build_recipe_specs
+from geofig_engine.engine.recipe_plan import (
+    BuildContext,
+    ChildPlan,
+    DerivedStep,
+    LayerPlan,
+    SpecPlan,
+)
 from geofig_engine.provider import DataFrameProvider
 from geofig_engine.templates import bivariate, timeseries, isotope
 
@@ -721,3 +728,145 @@ class TestBuildTemplateSpecs:
             build_template_specs(frame, key, iterators=[iterator])
         with pytest.raises(ValueError, match=r"Unsupported combination.*v0\.4\.0"):
             build_template_specs(frame, key, facet=FacetWrap(by="group"))
+
+    def test_single_build_path_has_no_spec_recipe_branch(self):
+        import inspect
+
+        source = inspect.getsource(build_template_specs)
+        assert "SpecRecipe" not in source
+        assert "isinstance(recipe" not in source
+
+    def test_one_context_per_build(self, monkeypatch):
+        frame = make_dataset().dataframe
+        captured = {}
+        real = engine_api.build_recipe_specs
+
+        def spy(recipe, context):
+            captured.setdefault("contexts", []).append(context)
+            return real(recipe, context)
+
+        monkeypatch.setattr(engine_api, "build_recipe_specs", spy)
+
+        build_template_specs(
+            frame,
+            "bivariate",
+            mapping={"x": "y", "y": "x"},
+            settings={"title": "ctx"},
+        )
+
+        assert len(captured["contexts"]) == 1
+        context = captured["contexts"][0]
+        assert isinstance(context, BuildContext)
+        assert context.mapping["x"] == "y"
+        assert context.settings["title"] == "ctx"
+        assert context.coord is not None
+
+
+class TestUnifiedRecipePlans:
+    def test_recipe_is_template_recipe(self):
+        from geofig_engine.engine import Recipe, TemplateRecipe as Unified
+
+        assert Recipe is Unified
+
+    def test_derived_step_publishes_columns(self):
+        frame = make_dataset().dataframe
+
+        def double(data):
+            return data.assign(x2=data["x"] * 2)
+
+        recipe = TemplateRecipe(
+            name="derived",
+            layers=[Layer(geom=GeomPoint(), mapping={"x": "x2", "y": "y"})],
+            derived=(
+                DerivedStep(name="double", stat=StatFn(double), columns=("x2",)),
+            ),
+        )
+
+        specs = build_template_specs(frame, recipe)
+
+        assert list(specs[0].layers[0].visual_mapping["x"]) == (
+            frame["x"] * 2
+        ).tolist()
+
+    def test_settings_from_data_receives_derived_frames(self):
+        frame = make_dataset().dataframe
+        seen = {}
+
+        def double(data):
+            return data.assign(x2=data["x"] * 2)
+
+        def settings_from_data(context, derived):
+            seen["names"] = tuple(derived)
+            seen["rows"] = len(derived["double"])
+            return {"title": "derived-settings"}
+
+        recipe = TemplateRecipe(
+            name="derived",
+            layers=[Layer(geom=GeomPoint(), mapping={"x": "x", "y": "y"})],
+            derived=(
+                DerivedStep(name="double", stat=StatFn(double), columns=("x2",)),
+            ),
+            settings_from_data=settings_from_data,
+        )
+
+        specs = build_template_specs(frame, recipe)
+
+        assert seen == {"names": ("double",), "rows": len(frame)}
+        assert specs[0].settings["title"] == "derived-settings"
+
+    def test_child_plan_attaches_nested_spec(self):
+        frame = make_dataset().dataframe
+        recipe = TemplateRecipe(
+            name="parent",
+            layers=[Layer(geom=GeomPoint(), mapping={"x": "x", "y": "y"})],
+            children=(
+                ChildPlan(
+                    name="child",
+                    layers=[Layer(geom=GeomPoint(), mapping={"x": "x", "y": "y"})],
+                    coord=CoordPolar(),
+                    settings={"title": "child"},
+                ),
+            ),
+        )
+
+        specs = build_template_specs(frame, recipe)
+
+        assert len(specs) == 1
+        assert len(specs[0].children) == 1
+        child = specs[0].children[0]
+        assert child.coord.name == "polar"
+        assert child.settings["title"] == "child"
+
+    def test_spec_plan_recipe_builds_via_unified_path(self):
+        frame = make_dataset().dataframe
+        captured = {}
+
+        def build(frame, mapping, settings, coord):
+            captured.update(
+                {"mapping": mapping, "settings": settings, "coord": coord}
+            )
+            return [
+                FigureSpec(
+                    data=frame,
+                    mappings={},
+                    settings=dict(settings or {}),
+                    context={},
+                    template_name="specplan",
+                )
+            ]
+
+        recipe = TemplateRecipe(
+            name="plan",
+            default_settings={"title": "plan"},
+            _plan=SpecPlan(name="plan", build_specs=build),
+        )
+
+        specs = build_template_specs(frame, recipe, settings={"title": "override"})
+
+        assert captured["settings"]["title"] == "override"
+        assert specs[0].settings["title"] == "override"
+
+    def test_layer_plan_normalizes_layers(self):
+        layer = Layer(geom=GeomPoint(), mapping={"x": "x", "y": "y"})
+        plan = LayerPlan(layers=[layer])
+        assert plan.layers == (layer,)

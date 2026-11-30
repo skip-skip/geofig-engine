@@ -162,6 +162,40 @@ class TestAllSplit:
         assert namespace["Dataset"] is geofig_engine.core.dataset.Dataset
 
 
+class TestSpecRecipeDeprecation:
+    """Deprecated ``SpecRecipe`` wrapper (Phase 23 WP4)."""
+
+    @staticmethod
+    def _build_specs(frame, mapping, settings, coord):
+        return []
+
+    def test_construction_warns_with_removal_bound(self):
+        from geofig_engine.engine.api import SpecRecipe
+
+        with pytest.warns(DeprecationWarning, match="geofig-engine 1.0.0"):
+            SpecRecipe(
+                name="legacy",
+                default_settings={},
+                build_specs=self._build_specs,
+            )
+
+    def test_wrapper_still_normalizes_to_unified_recipe(self):
+        from geofig_engine.engine.api import Recipe, SpecRecipe, recipe_from
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            wrapper = SpecRecipe(
+                name="legacy",
+                default_settings={"title": "legacy"},
+                build_specs=self._build_specs,
+            )
+            recipe = recipe_from(wrapper)
+
+        assert isinstance(recipe, Recipe)
+        assert recipe.name == "legacy"
+        assert recipe.default_settings == {"title": "legacy"}
+
+
 class TestGeofigCliSmoke:
     """geofig_cli stays wireable and warning-free (untouched by the shims)."""
 

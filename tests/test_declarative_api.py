@@ -507,6 +507,60 @@ class TestBuildTemplateSpecsExport:
         assert not any(isinstance(fig, FigureSpec) for fig in figures)
 
 
+class TestUnifiedRecipeModel:
+    def test_recipe_is_template_recipe(self):
+        from geofig_engine.engine.api import Recipe
+
+        assert Recipe is TemplateRecipe
+
+    def test_template_recipe_passes_through_unchanged(self):
+        recipe = TemplateRecipe(name="t", layers=[point_layer()])
+        assert recipe_from(recipe) is recipe
+
+    def test_spec_recipe_warns_and_normalizes(self):
+        from geofig_engine.engine.api import SpecRecipe
+
+        def build_specs(frame, mapping, settings, coord):
+            return []
+
+        with pytest.warns(DeprecationWarning, match=r"1\.0\.0"):
+            wrapper = SpecRecipe(
+                name="legacy", default_settings={}, build_specs=build_specs
+            )
+
+        recipe = recipe_from(wrapper)
+        assert isinstance(recipe, TemplateRecipe)
+        assert recipe.name == "legacy"
+        assert recipe._plan is not None
+
+    def test_deprecated_spec_recipe_still_builds(self):
+        from geofig_engine.core.spec import FigureSpec
+        from geofig_engine.engine.api import SpecRecipe
+
+        def build_specs(frame, mapping, settings, coord):
+            return [
+                FigureSpec(
+                    data=frame,
+                    mappings={},
+                    settings=dict(settings or {}),
+                    context={},
+                    template_name="legacy",
+                )
+            ]
+
+        with pytest.warns(DeprecationWarning):
+            wrapper = SpecRecipe(
+                name="legacy",
+                default_settings={"title": "legacy"},
+                build_specs=build_specs,
+            )
+
+        specs = build_template_specs(make_df(), wrapper)
+
+        assert len(specs) == 1
+        assert specs[0].settings["title"] == "legacy"
+
+
 class TestNoUpstreamImports:
     def test_engine_api_has_no_geodata_import(self):
         mod = sys.modules.get("geofig_engine.engine.api")

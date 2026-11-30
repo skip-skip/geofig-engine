@@ -52,6 +52,21 @@ than the next MAJOR** (>= 1.0.0).
   proxies. Existing single-layer templates keep accepting their canonical keys
   unchanged.
 
+### Changed
+
+- **Unified recipe model and single build path** (Phase 23 WP4): `Recipe` is now
+  an alias of `TemplateRecipe`, which gains optional `derived` (`DerivedStep`),
+  `children` (`ChildPlan`), and `settings_from_data` plan hooks plus a private
+  `SpecPlan` slot. `recipe_from()` normalizes `TemplateRecipe`, the deprecated
+  `SpecRecipe`, `FigureTemplate`, and duck-typed recipes to the unified class,
+  and `build_template_specs()` builds one `BuildContext` and delegates to the
+  generator's `build_recipe_specs()` exactly once. Unsupported `iterators` /
+  `facet` errors now come from `TemplateDescription.capabilities` rather than
+  `isinstance(recipe, SpecRecipe)`. `SpecRecipe` remains as a call-time
+  `DeprecationWarning` compatibility wrapper (removed no earlier than 1.0.0);
+  `piper` / `stiff` keep returning it until WP5 / WP6. Seeded template behavior
+  is unchanged.
+
 ### Removed
 
 - **Unused mapping enums** (Phase 22): removed `Channel`, `MappingData`, and

@@ -308,11 +308,15 @@ Violations raise `ValueError`.
 ## Spec builders
 
 `piper` and `stiff` are inherently composite linked-axes figures. Their native
-registry builders return a `SpecRecipe`, which `render_template` calls with the
-coerced provider frame; the resulting [`FigureSpec`](core.md#layers--specs)
-objects then follow the normal renderer/legend/savedir path. `iterators` and
-`facet` are not supported for these keys. The scalar/spec-builder functions at
-the end of this section remain direct compatibility entry points.
+registry builders return the deprecated `SpecRecipe` wrapper (removed no earlier
+than 1.0.0), which `recipe_from` normalizes into a `TemplateRecipe` with a
+private `SpecPlan`; `render_template` invokes its `build_specs` once with the
+coerced provider frame. The resulting [`FigureSpec`](core.md#layers--specs)
+objects then follow the normal renderer/legend/savedir path. These keys declare
+`capabilities.iterators = False` and `capabilities.facet = False`, so the
+unified build path rejects `iterators` / `facet` with a `ValueError`. The
+scalar/spec-builder functions at the end of this section remain direct
+compatibility entry points.
 
 ### `piper_builder(mapping=None, settings=None, **_) -> SpecRecipe`
 

@@ -23,6 +23,7 @@ from geofig_engine.core.layer import Layer, LayerSpec
 from geofig_engine.core.link import LinkTransform
 from geofig_engine.core.scale import Scale
 from geofig_engine.core.spec import FigureSpec, build_spec
+from geofig_engine.engine.recipe_plan import BuildContext
 from geofig_engine.provider import DataProvider
 from geofig_engine.renderers.base import BaseRenderer
 from geofig_engine.renderers.matplotlib.legend import LegendAccumulator
@@ -352,6 +353,24 @@ class FigureEngine:
         return resolve_settings(settings, context)
 
 
+def build_recipe_specs(recipe: Any, context: BuildContext) -> list[FigureSpec]:
+    """Run one unified recipe plan against one build context.
+
+    This is the single entry point behind ``build_template_specs``: it
+    composes a :class:`FigureGenerator` from the context and delegates to
+    :meth:`FigureGenerator.build_recipe_specs` exactly once.
+    """
+    generator = FigureGenerator(
+        provider=context.provider,
+        layers=list(getattr(recipe, "layers", ()) or []),
+        coord=context.coord or CoordCartesian(),
+        facet=context.facet or FacetNull(),
+        settings=dict(context.settings),
+        iterators=list(context.iterators) if context.iterators else None,
+    )
+    return generator.build_recipe_specs(recipe, context)
+
+
 class FigureGenerator:
     """Provider-driven orchestrator (ARCHITECTURE.md §12, Phase 15).
 
@@ -383,12 +402,13 @@ class FigureGenerator:
     # Layer / source resolution (provider-based)
     # ------------------------------------------------------------------
 
-    def _effective_layers(self) -> list[Layer]:
+    def _effective_layers(self, layers: list[Layer] | None = None) -> list[Layer]:
         """Layers with generator-level scale defaults merged in (per-layer wins)."""
+        layers = self.layers if layers is None else layers
         if not self.scales:
-            return self.layers
+            return list(layers)
         effective: list[Layer] = []
-        for layer in self.layers:
+        for layer in layers:
             effective.append(
                 replace(layer, scales={**self.scales, **(layer.scales or {})})
             )
@@ -451,35 +471,131 @@ class FigureGenerator:
         """
         specs: list[FigureSpec] = []
         for frame, iter_ctx in self.provider.expand(self.iterators or []):
-            context = {**iter_ctx}
-            resolved_settings = resolve_settings(self.settings, context)
-            if "point_size" in resolved_settings:
-                resolved_settings["point_size"] = _normalize_point_size(
-                    resolved_settings["point_size"]
-                )
-            layers = self._effective_layers()
-            layer_specs = resolve_layer_sources(
-                layers,
-                frame=frame,
-                resolve=lambda source, _f=frame, _c=context: (
-                    self._resolve_source(source, _f, _c)
-                ),
-                point_size=resolved_settings.get("point_size"),
-            )
-            _check_required_channels(layer_specs)
             specs.append(
-                FigureSpec(
-                    data=frame,
-                    mappings=summarize_mappings(layers, layer_specs),
-                    settings=resolved_settings,
-                    context=context,
-                    template_name="custom",
-                    iterator_key=tuple(sorted(context)),
-                    layers=layer_specs,
+                self._build_frame_spec(
+                    frame,
+                    iter_ctx,
+                    layers=self.layers,
                     coord=self.coord,
                     facet=self.facet,
+                    settings=self.settings,
                 )
             )
+        return specs
+
+    def _build_frame_spec(
+        self,
+        frame: pd.DataFrame,
+        iter_ctx: dict[str, Any],
+        *,
+        layers: Sequence[Layer],
+        coord: Coord,
+        facet: Facet,
+        settings: dict[str, Any],
+        transform: LinkTransform | None = None,
+        children: Sequence[FigureSpec] = (),
+    ) -> FigureSpec:
+        """Resolve one expanded frame into a validated ``FigureSpec``."""
+        context = {**iter_ctx}
+        resolved_settings = resolve_settings(settings, context)
+        if "point_size" in resolved_settings:
+            resolved_settings["point_size"] = _normalize_point_size(
+                resolved_settings["point_size"]
+            )
+        effective_layers = self._effective_layers(list(layers))
+        layer_specs = resolve_layer_sources(
+            effective_layers,
+            frame=frame,
+            resolve=lambda source, _f=frame, _c=context: (
+                self._resolve_source(source, _f, _c)
+            ),
+            point_size=resolved_settings.get("point_size"),
+        )
+        _check_required_channels(layer_specs)
+        return FigureSpec(
+            data=frame,
+            mappings=summarize_mappings(effective_layers, layer_specs),
+            settings=resolved_settings,
+            context=context,
+            template_name="custom",
+            iterator_key=tuple(sorted(context)),
+            layers=layer_specs,
+            coord=coord,
+            facet=facet,
+            children=tuple(children),
+            transform=transform or LinkTransform(),
+        )
+
+    def build_recipe_specs(
+        self,
+        recipe: Any,
+        context: BuildContext | None = None,
+    ) -> list[FigureSpec]:
+        """Execute the unified plan for ``recipe`` against ``context``.
+
+        Derived steps run first and publish their output columns; the
+        ``settings_from_data`` hook then merges structural settings; layer
+        plans produce the parent spec; child plans are resolved against the
+        same frame and attached as nested ``FigureSpec`` children.
+        """
+        if context is None:
+            iterators = tuple(self.iterators) if self.iterators else None
+            context = BuildContext(
+                provider=self.provider,
+                settings=self.settings,
+                coord=self.coord,
+                facet=self.facet,
+                iterators=iterators,
+            )
+        plan = getattr(recipe, "_plan", None)
+        if plan is not None:
+            return list(plan.build(context))
+        iterators = list(context.iterators) if context.iterators else None
+        specs: list[FigureSpec] = []
+        for frame, iter_ctx in context.provider.expand(iterators or []):
+            working = frame
+            derived_frames: dict[str, pd.DataFrame] = {}
+            for step in getattr(recipe, "derived", ()) or ():
+                derived = step.compute(working)
+                derived_frames[step.name] = derived
+                published = [
+                    column for column in step.columns if column in derived.columns
+                ]
+                if published:
+                    working = working.copy()
+                    for column in published:
+                        working[column] = derived[column]
+
+            settings = dict(context.settings)
+            hook = getattr(recipe, "settings_from_data", None)
+            if hook is not None:
+                extra = hook(context, dict(derived_frames)) or {}
+                settings = {**settings, **dict(extra)}
+
+            parent = self._build_frame_spec(
+                working,
+                iter_ctx,
+                layers=list(getattr(recipe, "layers", ()) or ()),
+                coord=context.coord or self.coord,
+                facet=context.facet or self.facet,
+                settings=settings,
+            )
+            children: list[FigureSpec] = []
+            for child in getattr(recipe, "children", ()) or ():
+                children.append(
+                    self._build_frame_spec(
+                        working,
+                        iter_ctx,
+                        layers=list(child.layers),
+                        coord=child.coord or parent.coord,
+                        facet=parent.facet,
+                        settings={**settings, **dict(child.settings)},
+                        transform=child.transform,
+                    )
+                )
+            if children:
+                parent = replace(parent, children=tuple(children))
+            specs.append(parent)
         return specs
 
     def render(
