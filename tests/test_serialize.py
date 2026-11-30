@@ -42,6 +42,7 @@ from geofig_engine.core.stat import (
     StatSum,
     StatPieLabels,
     StatRadar,
+    StatTriaxisFractions,
 )
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.core.layer import LayerSpec
@@ -341,6 +342,40 @@ class TestStatSerialize:
         restored = stat_from_dict(d)
         assert type(restored) is StatRadar
         assert restored.params["shared_axes"] is False
+
+    def test_stat_triaxis_fractions_roundtrip(self):
+        g = StatTriaxisFractions(
+            columns=(("a", "b"), "c", ("d",)),
+            output=("x", "y", "z"),
+            scale="percent",
+            zero_total="nan",
+        )
+        d = stat_to_dict(g)
+        assert d == {
+            "type": "triaxis_fractions",
+            "params": {
+                "columns": [["a", "b"], ["c"], ["d"]],
+                "output": ["x", "y", "z"],
+                "scale": "percent",
+                "zero_total": "nan",
+            },
+        }
+        restored = stat_from_dict(d)
+        assert type(restored) is StatTriaxisFractions
+        assert restored.params == g.params
+        assert restored.column_groups == (("a", "b"), ("c",), ("d",))
+        assert restored.output_columns == ("x", "y", "z")
+
+    def test_stat_triaxis_fractions_roundtrip_computes_identically(self):
+        g = StatTriaxisFractions(columns=(("a", "b"), "c", "d"))
+        frame = pd.DataFrame({
+            "a": [1.0, 0.0],
+            "b": [1.0, 0.0],
+            "c": [2.0, 0.0],
+            "d": [0.0, 0.0],
+        })
+        restored = stat_from_dict(stat_to_dict(g))
+        pd.testing.assert_frame_equal(restored.compute(frame), g.compute(frame))
 
 
 # ---------------------------------------------------------------------------

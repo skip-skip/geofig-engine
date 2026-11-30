@@ -427,3 +427,133 @@ class StatIonFractions(Stat):
         out["dia_anion_pct"] = dia_anion_pct.to_numpy()
         out["dia_cation_pct"] = dia_cation_pct.to_numpy()
         return out
+
+
+# ---------------------------------------------------------------------------
+# Generic triaxis fraction stat (Phase 23 WP1)
+# ---------------------------------------------------------------------------
+
+_TRIAXIS_SCALES = ("fraction", "percent")
+_TRIAXIS_ZERO_TOTAL = ("zero", "nan")
+
+
+def _normalize_triaxis_columns(value, label: str) -> tuple[tuple[str, ...], ...]:
+    """Normalize exactly three slots of ``str | Sequence[str]`` into name-tuples."""
+    if isinstance(value, str) or not isinstance(value, (tuple, list)):
+        raise TypeError(f"{label} must be a sequence of three slots")
+    if len(value) != 3:
+        raise ValueError(f"{label} must contain exactly three slots, got {value!r}")
+    slots = []
+    for slot in value:
+        if isinstance(slot, str):
+            names = (slot,)
+        elif isinstance(slot, (tuple, list)) and slot and all(
+            isinstance(n, str) and n.strip() for n in slot
+        ):
+            names = tuple(slot)
+        else:
+            raise ValueError(
+                f"{label} slots must be a column name or a sequence of "
+                f"column names to sum, got {slot!r}"
+            )
+        slots.append(names)
+    return tuple(slots)
+
+
+def _normalize_triaxis_output(value) -> tuple[str, ...]:
+    """Normalize the three output column names to a tuple of unique strings."""
+    if isinstance(value, str) or not isinstance(value, (tuple, list)):
+        raise TypeError("output must be a sequence of three column names")
+    if len(value) != 3:
+        raise ValueError(f"output must contain exactly three names, got {value!r}")
+    names = []
+    for name in value:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"output entries must be non-empty strings, got {name!r}"
+            )
+        names.append(name)
+    if len(set(names)) != 3:
+        raise ValueError(f"output names must be distinct, got {value!r}")
+    return tuple(names)
+
+
+@dataclass(frozen=True)
+class StatTriaxisFractions(Stat):
+    """
+    Generic three-slot fraction/percent normalization for triaxis figures.
+
+    Each of the three ``columns`` slots is a single column name or a sequence of
+    column names whose values are summed per row (grouped concentration
+    addition). The three slot sums are normalized by their row total into the
+    three canonical ``output`` columns (``x`` / ``y`` / ``z`` by default), so a
+    generic triaxis coord can consume canonical channels without naming domain
+    columns itself.
+
+    ``scale="fraction"`` emits values in ``[0, 1]``; ``scale="percent"`` emits
+    ``[0, 100]``. ``zero_total`` selects the degenerate-row policy:
+    ``"zero"`` emits all zeros (matching :class:`StatIonFractions`), while
+    ``"nan"`` propagates NaN for generic use. Missing values behave as zeros
+    (pandas skipna sums).
+    """
+
+    def __init__(
+        self,
+        columns,
+        output=("x", "y", "z"),
+        scale: str = "fraction",
+        zero_total: str = "zero",
+    ) -> None:
+        groups = _normalize_triaxis_columns(columns, "columns")
+        output_names = _normalize_triaxis_output(output)
+        if scale not in _TRIAXIS_SCALES:
+            raise ValueError(
+                f"scale must be one of {list(_TRIAXIS_SCALES)}, got {scale!r}"
+            )
+        if zero_total not in _TRIAXIS_ZERO_TOTAL:
+            raise ValueError(
+                f"zero_total must be one of {list(_TRIAXIS_ZERO_TOTAL)}, "
+                f"got {zero_total!r}"
+            )
+        super().__init__(
+            name="triaxis_fractions",
+            params={
+                # JSON-safe: lists of lists; each inner list sums into one slot
+                "columns": [list(g) for g in groups],
+                "output": list(output_names),
+                "scale": scale,
+                "zero_total": zero_total,
+            },
+        )
+
+    @property
+    def column_groups(self) -> tuple[tuple[str, ...], ...]:
+        return tuple(tuple(g) for g in self.params["columns"])
+
+    @property
+    def output_columns(self) -> tuple[str, ...]:
+        return tuple(self.params["output"])
+
+    def compute(self, data: pd.DataFrame) -> pd.DataFrame:
+        groups = self.column_groups
+        outputs = self.output_columns
+
+        required = [c for g in groups for c in g]
+        missing = [c for c in dict.fromkeys(required) if c not in data.columns]
+        if missing:
+            raise ValueError(
+                f"StatTriaxisFractions requires missing columns: {missing}"
+            )
+
+        sums = [data[list(g)].sum(axis=1) for g in groups]
+        total = sums[0].add(sums[1]).add(sums[2])
+        factor = 100.0 if self.params["scale"] == "percent" else 1.0
+
+        out = pd.DataFrame(index=data.index)
+        for column, slot_sum in zip(outputs, sums):
+            with np.errstate(invalid="ignore", divide="ignore"):
+                values = slot_sum / total.replace(0.0, np.nan) * factor
+            if self.params["zero_total"] == "zero":
+                values = values.fillna(0.0)
+            out[column] = values.to_numpy()
+        return out

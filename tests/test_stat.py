@@ -12,6 +12,7 @@ from geofig_engine.core.stat import (
     StatSum,
     StatPieLabels,
     StatRadar,
+    StatTriaxisFractions,
 )
 
 
@@ -142,3 +143,124 @@ class TestStatRadar:
         s = StatRadar()
         result = s.compute(df)
         assert result is df
+
+
+class TestStatTriaxisFractions:
+    def _frame(self):
+        # Row 0: (a+b)=2, c=2, d=0 -> (.5, .5, 0)
+        # Row 1: all zero -> zero-total policy
+        # Row 2: (a+b)=2, c=0, d=4 -> (1/3, 0, 2/3)
+        return pd.DataFrame({
+            "a": [1.0, 0.0, 2.0],
+            "b": [1.0, 0.0, 0.0],
+            "c": [2.0, 0.0, 0.0],
+            "d": [0.0, 0.0, 4.0],
+        })
+
+    def _stat(self, **kwargs):
+        return StatTriaxisFractions(columns=(("a", "b"), "c", "d"), **kwargs)
+
+    def test_default_names(self):
+        stat = self._stat()
+        assert stat.name == "triaxis_fractions"
+        assert stat.output_columns == ("x", "y", "z")
+        assert stat.column_groups == (("a", "b"), ("c",), ("d",))
+
+    def test_fraction_sums_to_one_per_non_degenerate_row(self):
+        out = self._stat().compute(self._frame())
+        assert out.loc[0].sum() == pytest.approx(1.0)
+        assert out.loc[2].sum() == pytest.approx(1.0)
+        assert out.loc[0, "x"] == pytest.approx(0.5)
+        assert out.loc[0, "y"] == pytest.approx(0.5)
+        assert out.loc[0, "z"] == pytest.approx(0.0)
+        assert out.loc[2, "x"] == pytest.approx(1.0 / 3.0)
+        assert out.loc[2, "z"] == pytest.approx(2.0 / 3.0)
+
+    def test_percent_scale_sums_to_hundred(self):
+        out = self._stat(scale="percent").compute(self._frame())
+        assert out.loc[0].sum() == pytest.approx(100.0)
+        assert out.loc[2].sum() == pytest.approx(100.0)
+        assert out.loc[0, "x"] == pytest.approx(50.0)
+        assert out.loc[2, "x"] == pytest.approx(100.0 / 3.0)
+
+    def test_grouped_columns_are_summed(self):
+        out = self._stat().compute(self._frame())
+        # Slot 0 is a+b in row 0 (2 of total 4).
+        assert out.loc[0, "x"] == pytest.approx(0.5)
+
+    def test_only_output_columns_are_emitted(self):
+        out = self._stat().compute(self._frame())
+        assert list(out.columns) == ["x", "y", "z"]
+        custom = StatTriaxisFractions(
+            columns=("a", "b", "c"), output=("u", "v", "w")
+        ).compute(self._frame())
+        assert list(custom.columns) == ["u", "v", "w"]
+
+    def test_index_preserved(self):
+        frame = self._frame()
+        frame.index = pd.Index([7, 8, 9])
+        out = self._stat().compute(frame)
+        assert list(out.index) == [7, 8, 9]
+
+    def test_zero_total_zero_policy(self):
+        out = self._stat(zero_total="zero").compute(self._frame())
+        assert out.loc[1].tolist() == [0.0, 0.0, 0.0]
+
+    def test_zero_total_nan_policy(self):
+        out = self._stat(zero_total="nan").compute(self._frame())
+        assert out.loc[1].isna().all()
+        # Non-degenerate rows are unaffected by the policy.
+        assert out.loc[0].sum() == pytest.approx(1.0)
+
+    def test_missing_columns_raise(self):
+        frame = self._frame().drop(columns=["c"])
+        with pytest.raises(ValueError, match=r"missing columns.*\['c'\]"):
+            self._stat().compute(frame)
+
+    def test_wrong_slot_count_raises(self):
+        with pytest.raises(ValueError, match="exactly three"):
+            StatTriaxisFractions(columns=("a", "b"))
+
+    def test_bad_slot_value_raises(self):
+        with pytest.raises(ValueError, match="slots must be"):
+            StatTriaxisFractions(columns=("a", "b", 42))
+
+    def test_non_sequence_columns_raises(self):
+        with pytest.raises(TypeError, match="sequence of three"):
+            StatTriaxisFractions(columns="a")
+
+    def test_wrong_output_count_raises(self):
+        with pytest.raises(ValueError, match="exactly three names"):
+            StatTriaxisFractions(columns=("a", "b", "c"), output=("x", "y"))
+
+    def test_non_string_output_raises(self):
+        with pytest.raises(ValueError, match="non-empty strings"):
+            StatTriaxisFractions(columns=("a", "b", "c"), output=("x", "y", 3))
+
+    def test_duplicate_output_raises(self):
+        with pytest.raises(ValueError, match="distinct"):
+            StatTriaxisFractions(columns=("a", "b", "c"), output=("x", "x", "z"))
+
+    def test_invalid_scale_raises(self):
+        with pytest.raises(ValueError, match="scale must be"):
+            StatTriaxisFractions(columns=("a", "b", "c"), scale="ratio")
+
+    def test_invalid_zero_total_raises(self):
+        with pytest.raises(ValueError, match="zero_total must be"):
+            StatTriaxisFractions(columns=("a", "b", "c"), zero_total="drop")
+
+    def test_params_are_json_safe_lists(self):
+        params = self._stat().params
+        assert params["columns"] == [["a", "b"], ["c"], ["d"]]
+        assert params["output"] == ["x", "y", "z"]
+        assert params["scale"] == "fraction"
+        assert params["zero_total"] == "zero"
+
+    def test_compute_is_pure(self):
+        stat = self._stat()
+        frame = self._frame()
+        snapshot = frame.copy(deep=True)
+        first = stat.compute(frame)
+        second = stat.compute(frame)
+        pd.testing.assert_frame_equal(first, second)
+        pd.testing.assert_frame_equal(frame, snapshot)

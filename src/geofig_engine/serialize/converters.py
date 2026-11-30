@@ -72,6 +72,7 @@ from geofig_engine.core.stat import (
     StatRadar,
     StatSmooth,
     StatSum,
+    StatTriaxisFractions,
 )
 from geofig_engine.core.spec import FigureSpec, build_spec
 from geofig_engine.core.layer import LayerSpec
@@ -438,6 +439,13 @@ def stat_from_dict(data: dict) -> Stat:
         return StatIonFractions(
             cations=[tuple(g) for g in params.get("cations", [["Ca"], ["Mg"], ["Na", "K"]])],
             anions=[tuple(g) for g in params.get("anions", [["HCO3", "CO3"], ["SO4"], ["Cl"]])],
+        )
+    elif name == "triaxis_fractions":
+        return StatTriaxisFractions(
+            columns=[tuple(g) for g in params["columns"]],
+            output=tuple(params.get("output", ("x", "y", "z"))),
+            scale=params.get("scale", "fraction"),
+            zero_total=params.get("zero_total", "zero"),
         )
     else:
         raise ValueError(f"Unknown stat type: {name}")

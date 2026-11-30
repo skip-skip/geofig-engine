@@ -307,3 +307,41 @@ class TestSharedInstanceRouting:
         )
         vm = specs[0].layers[0].visual_mapping
         pd.testing.assert_series_equal(vm["color"], _sample_df()["Ca"])
+
+
+# ---------------------------------------------------------------------------
+# Phase 23 WP1: the generic triaxis stat must not alter chemistry behavior
+# ---------------------------------------------------------------------------
+
+
+class TestNoTriaxisBehaviorChange:
+    def test_name_and_params_unchanged(self):
+        stat = _default_stat()
+        assert stat.name == "ion_fractions"
+        assert stat.params == {
+            "cations": [["Ca"], ["Mg"], ["Na", "K"]],
+            "anions": [["HCO3", "CO3"], ["SO4"], ["Cl"]],
+        }
+
+    def test_output_columns_unchanged(self):
+        out = _default_stat().compute(_sample_df())
+        assert list(out.columns) == [
+            "cation_f0",
+            "cation_f1",
+            "cation_f2",
+            "anion_f0",
+            "anion_f1",
+            "anion_f2",
+            "dia_anion_pct",
+            "dia_cation_pct",
+        ]
+
+    def test_serialization_shape_unchanged(self):
+        d = stat_to_dict(_default_stat())
+        assert d == {
+            "type": "ion_fractions",
+            "params": {
+                "cations": [["Ca"], ["Mg"], ["Na", "K"]],
+                "anions": [["HCO3", "CO3"], ["SO4"], ["Cl"]],
+            },
+        }

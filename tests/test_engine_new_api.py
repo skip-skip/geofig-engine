@@ -13,12 +13,12 @@ from geofig_engine.core.dataset import Dataset
 from geofig_engine.core.dimension import Dimension
 from geofig_engine.core.dimension_selector import DimensionSelector
 from geofig_engine.core.facet import FacetNull, FacetWrap
-from geofig_engine.core.geom import GeomPoint, GeomLine, GeomFunctionLine
+from geofig_engine.core.geom import Geom, GeomPoint, GeomLine, GeomFunctionLine
 from geofig_engine.core.iterator import DimensionIterator
 from geofig_engine.core.layer import Layer, LayerSpec
 from geofig_engine.core.scale import ScaleContinuous, ScaleOrdinal, ScaleConstant
 from geofig_engine.core.spec import FigureSpec
-from geofig_engine.core.stat import StatIdentity, StatFn
+from geofig_engine.core.stat import StatIdentity, StatFn, StatTriaxisFractions
 from geofig_engine.engine import FigureEngine
 from geofig_engine.engine import api as engine_api
 from geofig_engine.engine.api import TemplateRecipe, build_template_specs
@@ -139,6 +139,38 @@ def test_build_specs_from_layers_with_stat():
     layer_spec = specs[0].layers[0]
     y_vals = list(layer_spec.visual_mapping["y"])
     assert y_vals == [20.0, 40.0, 60.0, 80.0]
+
+
+def test_layer_stat_output_shadows_input_columns():
+    engine = FigureEngine()
+    # The provider frame already has x/y/z columns, but the stat emits its own
+    # canonical x/y/z values (from p/q/r) that must win during resolution.
+    data = pd.DataFrame({
+        "id": [1, 2],
+        "p": [1.0, 2.0],
+        "q": [1.0, 0.0],
+        "r": [2.0, 2.0],
+        "x": [9.0, 9.0],
+        "y": [9.0, 9.0],
+        "z": [9.0, 9.0],
+    })
+    dataset = Dataset(dataframe=data, key_column="id")
+    layer = Layer(
+        geom=Geom(
+            name="triaxis",
+            required_channels=("x", "y", "z"),
+            optional_channels=("color",),
+        ),
+        stat=StatTriaxisFractions(columns=(("p",), ("q",), ("r",))),
+        mapping={"x": "x", "y": "y", "z": "z", "color": "id"},
+    )
+    specs = engine.build_specs_from_layers(dataset, [layer])
+    vm = specs[0].layers[0].visual_mapping
+    assert list(vm["x"]) == [0.25, 0.5]
+    assert list(vm["y"]) == [0.25, 0.0]
+    assert list(vm["z"]) == [0.5, 0.5]
+    # A channel absent from the stat frame still falls back to the provider.
+    assert list(vm["color"]) == [1, 2]
 
 
 def test_build_specs_from_layers_multiple_layers():

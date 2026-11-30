@@ -7,12 +7,17 @@ from geofig_engine.core.geom import (
     GeomFunctionLine,
     GeomBar,
     GeomArea,
+    GeomPolygon,
     GeomRibbon,
     GeomText,
     GeomErrorbar,
     GeomBox,
     GeomViolin,
     GeomStepLine,
+    GeomAbline,
+    GeomHSpan,
+    GeomVSpan,
+    GeomRect,
     GeomSitePoint,
     GeomBoundary,
     GeomLabel,
@@ -176,6 +181,7 @@ class TestGeomStepLine:
 class TestChannel:
     def test_enum_values(self):
         assert Channel.X.value == "x"
+        assert Channel.Z.value == "z"
         assert Channel.COLOR.value == "color"
         assert Channel.LABEL.value == "label"
         assert Channel.FUNC.value == "func"
@@ -184,7 +190,49 @@ class TestChannel:
         names = {c.value for c in Channel}
         assert "x" in names
         assert "y" in names
+        assert "z" in names
         assert "color" in names
+
+
+class TestZChannel:
+    def test_geom_accepts_z_in_required_channels(self):
+        geom = Geom(name="triaxis", required_channels=("x", "y", "z"))
+        assert geom.required_channels == ("x", "y", "z")
+
+    def test_geom_accepts_z_in_optional_channels(self):
+        geom = Geom(
+            name="triaxis",
+            required_channels=("x",),
+            optional_channels=("z",),
+        )
+        assert geom.optional_channels == ("z",)
+
+    def test_no_existing_geom_requires_z(self):
+        geoms = [
+            GeomPoint(),
+            GeomLine(),
+            GeomFunctionLine(),
+            GeomBar(),
+            GeomArea(),
+            GeomPolygon(),
+            GeomRibbon(),
+            GeomText(),
+            GeomErrorbar(),
+            GeomBox(),
+            GeomViolin(),
+            GeomStepLine(),
+            GeomAbline(slope=1.0, intercept=0.0),
+            GeomHSpan(),
+            GeomVSpan(),
+            GeomRect(),
+            GeomSitePoint(),
+            GeomBoundary(),
+            GeomLabel(),
+            GeomImageInset(),
+        ]
+        for geom in geoms:
+            assert "z" not in geom.required_channels
+            assert "z" not in geom.optional_channels
 
 
 class TestGeomBarPosition:

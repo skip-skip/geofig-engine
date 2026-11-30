@@ -670,7 +670,22 @@ domain catalog now covers `isotope`, `timeseries`, `site_map`,
 `particle_overlay`. Removal of the unused typing enums remains tracked in WP2.
 Target: next MINOR release (v0.7.0).
 
-WP: `22_wp1_mapping_proxy_names` (complete). WP: `22_wp3_proxy_catalog` (in
-progress).
+WP: `22_wp1_mapping_proxy_names` (complete). WP:
+`22_wp2_remove_deprecated_typing_enums` (complete). WP:
+`22_wp3_proxy_catalog` (complete).
+
+---
+
+## Phase 23 — Generic triaxis figures (v0.8.0)
+
+Adds the canonical `z` geom channel and a generic `StatTriaxisFractions` that
+normalizes three grouped numeric source columns into canonical `x` / `y` / `z`
+fractions or percentages, so triaxis coords and renderers can consume canonical
+channels without domain-specific column names. This work package establishes
+only the stat and channel primitives; coords, renderers, seeded templates, and
+the unified recipe model follow in later work packages. Target: next MINOR
+release (v0.8.0).
+
+WP: `23_wp1_canonical_z_and_triaxis_stat` (in progress).
 
 ---

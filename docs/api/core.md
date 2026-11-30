@@ -353,9 +353,10 @@ Returns the data behind a mapping key:
 
 ## Geoms
 
-`Channel` enum (`geofig_engine.core.geom.Channel`): `x`, `y`, `y2`, `color`,
-`marker`, `size`, `style`, `alpha`, `width`, `label`, `func`, `ymin`, `ymax`,
-`xmin`, `xmax`, `angle`, `bbox`.
+`Channel` enum (`geofig_engine.core.geom.Channel`): `x`, `y`, `z`, `y2`,
+`color`, `marker`, `size`, `style`, `alpha`, `width`, `label`, `func`, `ymin`,
+`ymax`, `xmin`, `xmax`, `angle`, `bbox`. No built-in geom declares `z` as
+required or optional; it is available for generic triaxis geoms and coords.
 
 `Geom` base (frozen dataclass): `name: str`, `required_channels: tuple[str, ...]`,
 `optional_channels: tuple[str, ...]`. Validates that channel names are valid
@@ -411,12 +412,19 @@ implement `compute(data: pd.DataFrame) -> pd.DataFrame`.
 | `StatPieLabels` | `pie_labels` | `(column=None, group=None, show_percent=True, show_count=False, label_distance=1.3, sort=True)` | Emits `x` (wedge angle), `y` (`label_distance`), `label_text` (percent/count/name). |
 | `StatRadar` | `radar` | `(shared_axes=True, x_col="x", y_col="y", color_col=None)` | Copies `x_col`/`y_col` into `x`/`y`, adds `x_label`, optionally sorts by `color_col`. |
 | `StatIonFractions` | `ion_fractions` | `(cations=((Ca,), (Mg,), (Na, K)), anions=((HCO3, CO3), (SO4,), (Cl,)))` | Sums slot groups per row, normalizes to fractions, and emits `cation_f0/f1/f2`, `anion_f0/f1/f2`, `dia_anion_pct`, `dia_cation_pct` (see note). |
+| `StatTriaxisFractions` | `triaxis_fractions` | `(columns, output=("x", "y", "z"), scale="fraction", zero_total="zero")` — `columns` holds exactly three slots (column name or sequence to sum); `scale` ∈ `fraction`/`percent`; `zero_total` ∈ `zero`/`nan` | Sums each of the three slot groups per row, normalizes by the row total, and emits only the three `output` columns. See note. |
 
 **Notes:**
 
 - `StatIonFractions` slot order is `(bottom-left, apex, bottom-right)` per the
   ternary convention. Rows with zero total become all-zero fractions. Inputs
   must already be in meq/L — no unit conversion is performed.
+- `StatTriaxisFractions` is the generic triaxis primitive: it names no domain
+  columns and emits canonical `x` / `y` / `z` (by default) for a triaxis coord
+  to consume. `scale="fraction"` emits `[0, 1]`; `scale="percent"` emits
+  `[0, 100]`. `zero_total="zero"` emits all zeros for a zero-total row (matching
+  `StatIonFractions`); `zero_total="nan"` propagates NaN. Missing source columns
+  raise `ValueError`. Grouped slots are summed before normalization.
 - `StatSum`/`StatPieLabels` require both `column` and `group` to exist before
   transforming.
 

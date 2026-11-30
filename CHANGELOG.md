@@ -21,6 +21,14 @@ than the next MAJOR** (>= 1.0.0).
   domain-specific canonical fields (for example `d18O` / `dD`, `time` / `date`,
   `longitude` / `latitude`, and `centroid_x` / `centroid_y`). Canonical keys and
   rendering behavior are unchanged.
+- **Generic triaxis fraction stat** (Phase 23): `StatTriaxisFractions` normalizes
+  three grouped numeric source columns into canonical `x` / `y` / `z` fractions
+  (`scale="fraction"`) or percentages (`scale="percent"`), with `zero_total`
+  selecting zero or NaN handling for degenerate rows. The authoritative
+  `geofig_engine.core.geom.Channel` enum gains `z`; no built-in geom requires
+  it. The stat round-trips through `stat_to_dict` / `stat_from_dict` as
+  `triaxis_fractions`, and per-layer stat outputs shadow same-named provider
+  columns during channel resolution.
 
 ### Removed
 

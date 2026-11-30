@@ -16,6 +16,7 @@ from typing import Any
 class Channel(Enum):
     X = "x"
     Y = "y"
+    Z = "z"
     Y2 = "y2"
     COLOR = "color"
     MARKER = "marker"

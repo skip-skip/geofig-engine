@@ -41,7 +41,7 @@ the object from such a dict.
 | `coord_to_dict` / `coord_from_dict` | `coord_to_dict(coord: Coord) -> dict` · `coord_from_dict(data: dict) -> Coord` | Reconstructs `cartesian`, `flipped`, `polar`, `fixed`, and `ternary` coords (Ternary keeps `channels`, `handedness`, `labels` where set). |
 | `facet_to_dict` / `facet_from_dict` | `facet_to_dict(facet: Facet) -> dict` · `facet_from_dict(data: dict) -> Facet` | Reconstructs `null`, `wrap` (by/ncol/nrow/scales), and `grid` (row/col/scales) facets. |
 | `scale_to_dict` / `scale_from_dict` | `scale_to_dict(scale: Scale) -> dict` · `scale_from_dict(data: dict) -> Scale` | Reconstructs `continuous` (trans/domain/range), `ordinal` (palette/domain/range), `constant` (value), `datetime` (format/domain/range), and `normalize` (range_min/range_max) scales. |
-| `stat_to_dict` / `stat_from_dict` | `stat_to_dict(stat: Stat) -> dict` · `stat_from_dict(data: dict) -> Stat` | Serializes `{"type": name, "params": params}`. Deserializes `identity`, `bin`, `count`, `smooth`, `sum`, `pie_labels`, `radar`, `ion_fractions`, and `fn` (see [Round-trip notes](#round-trip-notes)). |
+| `stat_to_dict` / `stat_from_dict` | `stat_to_dict(stat: Stat) -> dict` · `stat_from_dict(data: dict) -> Stat` | Serializes `{"type": name, "params": params}`. Deserializes `identity`, `bin`, `count`, `smooth`, `sum`, `pie_labels`, `radar`, `ion_fractions`, `triaxis_fractions`, and `fn` (see [Round-trip notes](#round-trip-notes)). |
 | `layer_spec_to_dict` / `layer_spec_from_dict` | `layer_spec_to_dict(layer: LayerSpec) -> dict` · `layer_spec_from_dict(data: dict) -> LayerSpec` | Wraps geom + stat + `visual_mapping` (series → column/constant representation) + optional `data_override`, `zorder`, `xlim`, `ylim`. |
 
 ---
