@@ -1,6 +1,6 @@
 # Unified recipe model and single build path
 
-**Status**: open
+**Status**: complete
 **Phase**: 23
 **Version target**: v0.8.0
 **Dependencies**: `23_wp1_canonical_z_and_triaxis_stat.md`, `23_wp2_triaxis_coord_and_renderer.md`, `23_wp3_layer_scoped_mapping_metadata.md`
@@ -36,8 +36,10 @@ removal is no earlier than 1.0.0.
 - `tests/test_deprecations.py` — `SpecRecipe` warning and removal-timing note.
 - `tests/test_pipeline_templates.py` — all seeded keys still build and render
   with unchanged specs.
-- `docs/api/engine.md`, `ARCHITECTURE.md` — describe the unified model, plan
-  types, and deprecation policy.
+- `tests/test_template_registry.py` — `recipe_from()` normalizes dict and
+  duck-typed recipes to the unified class.
+- `docs/api/engine.md`, `docs/api/templates.md`, `ARCHITECTURE.md` — describe
+  the unified model, plan types, and deprecation policy.
 - `CHANGELOG.md`, `ROADMAP.md`, `INSTALL.md` — Phase 23 note and test baseline.
 
 ## Changes
