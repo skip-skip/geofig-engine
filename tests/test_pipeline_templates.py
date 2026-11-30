@@ -26,11 +26,11 @@ from geofig_engine import (
     register_template,
     render_template,
 )
-from geofig_engine.core.coord import CoordPolar
+from geofig_engine.core.coord import CoordPolar, CoordTriaxis
 from geofig_engine.core.geom import GeomPoint
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.spec import FigureSpec
-from geofig_engine.core.stat import StatIdentity
+from geofig_engine.core.stat import StatIdentity, StatTriaxisFractions
 from geofig_engine.engine.api import SpecRecipe, TemplateRecipe, recipe_from
 from geofig_engine.engine.template_description import mapping_field, template_metadata
 from geofig_engine.serialize.converters import figure_spec_to_dict
@@ -53,6 +53,7 @@ from geofig_engine.templates import (
     stiff_builder,
     timeseries,
     timeseries_builder,
+    triaxis_builder,
 )
 
 
@@ -592,3 +593,83 @@ class TestProxyCatalog:
     def test_proxy_matches_canonical(self, key):
         canonical, proxied = self.CASES[key]
         assert self._snapshot(key, proxied) == self._snapshot(key, canonical)
+
+
+# ---------------------------------------------------------------------------
+# Standalone generic triaxis key (Phase 23 WP2)
+# ---------------------------------------------------------------------------
+
+
+def make_triaxis_df():
+    return pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0],
+            "y": [2.0, 3.0, 1.0],
+            "z": [1.0, 1.0, 2.0],
+        }
+    )
+
+
+class TestTriaxisTemplate:
+    def test_key_registered_with_native_builder(self):
+        assert get_template("triaxis") is triaxis_builder
+
+    def test_builds_stat_layer_without_domain_mapping(self):
+        specs = build_template_specs(make_triaxis_df(), "triaxis")
+        assert len(specs) == 1
+        spec = specs[0]
+        assert isinstance(spec.coord, CoordTriaxis)
+        assert spec.coord.name == "triaxis"
+        layer = spec.layers[0]
+        assert isinstance(layer.stat, StatTriaxisFractions)
+        assert layer.stat.column_groups == (("x",), ("y",), ("z",))
+        assert set(layer.visual_mapping) == {"x", "y", "z"}
+
+    def test_mapping_override_routes_source_columns(self):
+        specs = build_template_specs(
+            make_triaxis_df(), "triaxis", mapping={"x": "y", "y": "z", "z": "x"}
+        )
+        assert specs[0].layers[0].stat.column_groups == (("y",), ("z",), ("x",))
+
+    def test_proxy_and_canonical_mappings_produce_identical_specs(self):
+        frame = make_triaxis_df()
+        canonical = {"x": "x", "y": "y", "z": "z"}
+        proxied = {"a": "x", "b": "y", "c": "z"}
+        assert json.dumps(
+            figure_spec_to_dict(build_template_specs(frame, "triaxis", mapping=canonical)[0]),
+            sort_keys=True,
+            default=lambda value: value.tolist() if hasattr(value, "tolist") else str(value),
+        ) == json.dumps(
+            figure_spec_to_dict(build_template_specs(frame, "triaxis", mapping=proxied)[0]),
+            sort_keys=True,
+            default=lambda value: value.tolist() if hasattr(value, "tolist") else str(value),
+        )
+
+    def test_sequence_slot_sums_grouped_columns(self):
+        frame = pd.DataFrame(
+            {"ca": [1.0], "mg": [2.0], "na": [3.0], "cl": [4.0]}
+        )
+        specs = build_template_specs(
+            frame,
+            "triaxis",
+            mapping={
+                "x": ["ca", "mg"],
+                "y": "na",
+                "z": ["cl"],
+            },
+        )
+        assert specs[0].layers[0].stat.column_groups == (
+            ("ca", "mg"),
+            ("na",),
+            ("cl",),
+        )
+
+    def test_renders_equilateral_triangle(self):
+        figures = render_template(make_triaxis_df(), "triaxis")
+        assert len(figures) == 1
+        ax = figures[0].axes[0]
+        assert ax.get_aspect() == 1
+        texts = [t.get_text() for t in ax.texts]
+        for label in ("x", "y", "z"):
+            assert label in texts
+        assert any(text in ("20", "40", "60", "80") for text in texts)

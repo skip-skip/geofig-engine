@@ -12,6 +12,7 @@ import pytest
 from geofig_engine.core.coord import (
     TERNARY_HEIGHT,
     CoordPolar,
+    CoordTriaxis,
     TernaryCoord,
     ternary_project,
 )
@@ -25,6 +26,15 @@ def _frac_mapping(a, b, c):
         "a": pd.Series(a, name="fa", index=pd.RangeIndex(n)),
         "b": pd.Series(b, name="fb", index=pd.RangeIndex(n)),
         "c": pd.Series(c, name="fc", index=pd.RangeIndex(n)),
+    }
+
+
+def _tri_mapping(x, y, z):
+    n = len(x)
+    return {
+        "x": pd.Series(x, name="fx", index=pd.RangeIndex(n)),
+        "y": pd.Series(y, name="fy", index=pd.RangeIndex(n)),
+        "z": pd.Series(z, name="fz", index=pd.RangeIndex(n)),
     }
 
 
@@ -207,6 +217,128 @@ class TestTernaryTransformMapping:
         for geom in (GeomPoint(), GeomLine(), None):
             vm = coord.transform_visual_mapping(_frac_mapping([1], [0], [0]), geom)
             assert vm["x"].iloc[0] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# CoordTriaxis: canonical x/y/z generic projection (Phase 23 WP2)
+# ---------------------------------------------------------------------------
+
+
+class TestCoordTriaxisTransformMapping:
+    def _project(self, coord, mapping):
+        return coord.transform_visual_mapping(mapping, geom=GeomPoint())
+
+    def test_default_channels_project_corners(self):
+        coord = CoordTriaxis()
+        vm = self._project(coord, _tri_mapping([1, 0, 0], [0, 1, 0], [0, 0, 1]))
+        np.testing.assert_allclose(vm["x"], [0.5, 0.0, 1.0], atol=1e-12)
+        np.testing.assert_allclose(vm["y"], [TERNARY_HEIGHT, 0.0, 0.0], atol=1e-12)
+
+    def test_no_normalization_by_default(self):
+        coord = CoordTriaxis()
+        vm = self._project(coord, _tri_mapping([2.0], [0.0], [0.0]))
+        np.testing.assert_allclose(vm["x"], [1.0], atol=1e-12)
+        np.testing.assert_allclose(vm["y"], [2.0 * TERNARY_HEIGHT], atol=1e-12)
+
+    def test_normalize_matches_ternary_adapter(self):
+        generic = CoordTriaxis(normalize=True).transform_visual_mapping(
+            _tri_mapping([2.0, 1.0], [6.0, 3.0], [2.0, 0.0]), None
+        )
+        legacy = TernaryCoord().transform_visual_mapping(
+            _frac_mapping([2.0, 1.0], [6.0, 3.0], [2.0, 0.0]), None
+        )
+        np.testing.assert_allclose(generic["x"], legacy["x"], atol=1e-12)
+        np.testing.assert_allclose(generic["y"], legacy["y"], atol=1e-12)
+
+    def test_right_handed_projection_mirrors(self):
+        left = CoordTriaxis().transform_visual_mapping(
+            _tri_mapping([0.2], [0.5], [0.3]), None
+        )
+        right = CoordTriaxis(handedness="right").transform_visual_mapping(
+            _tri_mapping([0.2], [0.5], [0.3]), None
+        )
+        np.testing.assert_allclose(right["x"], 1.0 - left["x"], atol=1e-12)
+
+    def test_slot_order_permutes_corner_assignment(self):
+        coord = CoordTriaxis(
+            slot_order=("bottom_left", "bottom_right", "apex")
+        )
+        # x -> bottom-left, y -> bottom-right, z -> apex.
+        vm = self._project(coord, _tri_mapping([1], [0], [0]))
+        np.testing.assert_allclose(vm["x"], [0.0], atol=1e-12)
+        np.testing.assert_allclose(vm["y"], [0.0], atol=1e-12)
+        vm = self._project(coord, _tri_mapping([0], [0], [1]))
+        np.testing.assert_allclose(vm["x"], [0.5], atol=1e-12)
+        np.testing.assert_allclose(vm["y"], [TERNARY_HEIGHT], atol=1e-12)
+
+    def test_channels_consumed_and_non_fraction_preserved(self):
+        coord = CoordTriaxis()
+        mapping = _tri_mapping([1], [0], [0])
+        mapping["color"] = "blue"
+        vm = self._project(coord, mapping)
+        assert set(vm) == {"x", "y", "color"}
+        assert vm["color"] == "blue"
+
+    def test_legacy_ternary_geometry_unchanged(self):
+        legacy = TernaryCoord(handedness="left").transform_visual_mapping(
+            _frac_mapping([0.2], [0.5], [0.3]), None
+        )
+        generic = CoordTriaxis(normalize=True).transform_visual_mapping(
+            _tri_mapping([0.2], [0.5], [0.3]), None
+        )
+        np.testing.assert_allclose(generic["x"], legacy["x"], atol=1e-12)
+        np.testing.assert_allclose(generic["y"], legacy["y"], atol=1e-12)
+
+
+class TestCoordTriaxisSerialization:
+    def test_coord_dict_shape(self):
+        d = coord_to_dict(CoordTriaxis())
+        assert d["type"] == "triaxis"
+        assert d["params"]["channels"] == ["x", "y", "z"]
+        assert d["params"]["normalize"] is False
+
+    def test_roundtrip_default(self):
+        restored = coord_from_dict(coord_to_dict(CoordTriaxis()))
+        assert type(restored) is CoordTriaxis
+        assert restored.channels == ("x", "y", "z")
+        assert restored.slot_order == ("apex", "bottom_left", "bottom_right")
+        assert restored.normalize is False
+
+    def test_roundtrip_custom(self):
+        coord = CoordTriaxis(
+            channels=("top", "left", "right"),
+            handedness="right",
+            labels=("A", "B", "C"),
+            slot_order=("bottom_right", "apex", "bottom_left"),
+            normalize=True,
+        )
+        restored = coord_from_dict(coord_to_dict(coord))
+        assert type(restored) is CoordTriaxis
+        assert restored.channels == ("top", "left", "right")
+        assert restored.labels == ("A", "B", "C")
+        assert restored.slot_order == ("bottom_right", "apex", "bottom_left")
+        assert restored.normalize is True
+
+    def test_legacy_ternary_alias_still_restores_ternary(self):
+        restored = coord_from_dict(
+            {"type": "ternary", "params": {"channels": ["f0", "f1", "f2"]}}
+        )
+        assert type(restored) is TernaryCoord
+        assert restored.channels == ("f0", "f1", "f2")
+
+    def test_spec_json_roundtrip(self):
+        from geofig_engine.core.spec import FigureSpec
+
+        spec = FigureSpec(
+            data=pd.DataFrame({"x": [1.0], "y": [0.0], "z": [0.0]}),
+            mappings={},
+            settings={},
+            context={},
+            template_name="test",
+            coord=CoordTriaxis(),
+        )
+        restored = spec_from_json(spec_to_json(spec))
+        assert type(restored.coord) is CoordTriaxis
 
 
 # ---------------------------------------------------------------------------

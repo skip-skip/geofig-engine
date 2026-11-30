@@ -17,6 +17,7 @@ from .piper import build_piper_specs, piper_builder
 from .radar import radar, radar_builder
 from .stiff import plot_stiff, stiff_builder
 from .timeseries import timeseries, timeseries_builder
+from .triaxis import triaxis_builder
 
 __all__ = [
     "FigureTemplate",
@@ -42,4 +43,5 @@ __all__ = [
     "piper_builder",
     "plot_stiff",
     "stiff_builder",
+    "triaxis_builder",
 ]

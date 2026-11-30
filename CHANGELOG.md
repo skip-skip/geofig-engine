@@ -29,6 +29,19 @@ than the next MAJOR** (>= 1.0.0).
   it. The stat round-trips through `stat_to_dict` / `stat_from_dict` as
   `triaxis_fractions`, and per-layer stat outputs shadow same-named provider
   columns during channel resolution.
+- **Generic triaxis coord, frame, and template** (Phase 23): new
+  `CoordTriaxis(channels=("x", "y", "z"), handedness="left", labels=None,
+  slot_order=("apex", "bottom_left", "bottom_right"), normalize=False)` projects
+  canonical channels onto a local equilateral triangle without naming domain
+  columns; plane placement stays with `LinkTransform`. `TernaryCoord` remains as
+  a byte-for-byte-compatible adapter (`channels=("a", "b", "c")`,
+  `normalize=True`). The matplotlib renderer draws both via the generalized
+  `_draw_triaxis_frame`, driven by `AxisFormat` `grid_step` / `tick_step`
+  (defaults reproduce the 20/40/60/80 appearance), and a new standalone
+  `triaxis` registry key renders a `StatTriaxisFractions` point layer with
+  canonical `x` / `y` / `z` mapping fields and `a` / `b` / `c` proxies.
+  `coord_to_dict` emits `type="triaxis"`; `coord_from_dict` accepts both
+  `triaxis` and legacy `ternary`.
 
 ### Removed
 

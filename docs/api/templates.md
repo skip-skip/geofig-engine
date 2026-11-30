@@ -21,6 +21,7 @@ from geofig_engine.templates import (
     nagph_nag, nagph_nag_builder,
     build_piper_specs, piper_builder,
     plot_stiff, stiff_builder,
+    triaxis_builder,
 )
 ```
 
@@ -28,6 +29,7 @@ from geofig_engine.templates import (
 
 - [FigureTemplate (compatibility surface)](#figuretemplate-compatibility-surface)
 - [Native builders](#native-builders)
+- [Triaxis](#triaxis)
 - [Generic templates](#generic-templates)
 - [Pie & radar](#pie--radar)
 - [Hydrogeochemical templates](#hydrogeochemical-templates)
@@ -121,6 +123,39 @@ For machine-readable mapping requirements, use
 [`describe_template`](engine.md#describetemplatetemplate--describetemplates)
 rather than scraping these tables; this documentation remains the human-facing
 contract.
+
+---
+
+## Triaxis
+
+### `triaxis_builder(mapping=None, settings=None)`
+
+The generic three-slot builder seeded as the `triaxis` registry key. It binds
+mapping slots `x` / `y` / `z` (each a column name or a sequence of column names
+summed per row) into a `StatTriaxisFractions` stat and projects the normalized
+fractions with `CoordTriaxis` onto a local equilateral triangle. The stat outputs
+canonical `x` / `y` / `z`, so the layer requires no domain-specific channel
+names.
+
+| Param | Type | Description |
+| --- | --- | --- |
+| `mapping` | `dict[str, SourceType] \| None` | Slots `x` / `y` / `z` (defaults to same-named columns) plus optional `color`. The `a` / `b` / `c` proxies normalize to `x` / `y` / `z` before the builder runs. |
+| `settings` | `dict[str, Any] \| None` | Renderer settings; `grid_step` / `tick_step` control the triangle grid and tick spacing (defaults reproduce 20/40/60/80). |
+
+**Defaults:** `{"figsize": (7, 7), "grid": True}`, `coord=CoordTriaxis()`, and
+mapping `{"x": "x", "y": "y", "z": "z"}`.
+
+```python
+from geofig_engine import render_template
+
+render_template(df, "triaxis")                                   # x / y / z columns
+render_template(df, "triaxis", mapping={"a": "ca", "b": "mg", "c": "na"})
+render_template(df, "triaxis", mapping={"x": ["ca", "mg"], "y": "na", "z": "k"})
+```
+
+Plane placement (offset / scale / rotation) is not a coord concern: compose the
+spec with a `LinkTransform` when embedding the triangle in a larger figure. See
+[`CoordTriaxis`](core.md#coords).
 
 ---
 

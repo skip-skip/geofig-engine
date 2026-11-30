@@ -458,17 +458,36 @@ applied to channels while resolving layers (before rendering).
 | `CoordFlipped` | `flipped` | `()` | Swapped x/y axes. |
 | `CoordPolar` | `polar` | `(theta="x", start=0.0, end=360.0)` | `aspect_ratio` = 1.0; converts categorical `x` series into angular positions evenly spaced on `[0, 2π)`. |
 | `CoordFixed` | `fixed` | `(ratio=1.0)` — must be positive | `aspect_ratio` = `ratio`. |
-| `TernaryCoord` | `ternary` | `(channels=("a","b","c"), handedness="left", labels=None)` | See below. |
+| `CoordTriaxis` | `triaxis` | `(channels=("x","y","z"), handedness="left", labels=None, slot_order=("apex","bottom_left","bottom_right"), normalize=False)` | See below. |
+| `TernaryCoord` | `ternary` | `(channels=("a","b","c"), handedness="left", labels=None)` | Compatibility adapter; see below. |
 | `CoordGeo` | `geo` | `(crs="EPSG:4326", bounds=None, bounds_crs=None, aspect=None)` | Geographic lon/lat → projected CRS; see below. |
+
+### `CoordTriaxis`
+
+Generic triaxis projection onto a local equilateral triangle. Consumes
+canonical `x` / `y` / `z` channels from a layer's visual mapping and rewrites
+them into local `x` / `y` positions; it names no domain columns or chemistry.
+`slot_order` assigns each channel to a corner (a permutation of
+`("apex", "bottom_left", "bottom_right")`); `handedness="right"` mirrors
+horizontally; `labels` (3 strings) are display labels, defaulting to
+`channels`. Values are projected as-is unless `normalize=True`, in which case
+rows are divided by their channel sum (zero-total → NaN). The stat
+(`StatTriaxisFractions`) is the intended normalizer.
+
+`CoordTriaxis` only projects; plane placement (offset / scale / rotation) stays
+with `LinkTransform`, so no placement state is stored on the coord.
 
 ### `TernaryCoord`
 
-Projects three fraction channels into local x/y on an equilateral triangle.
+Compatibility adapter over `CoordTriaxis` (`normalize=True`, default channels
+`("a", "b", "c")`). It projects three fraction channels into local x/y on an
+equilateral triangle exactly as before, keeping historical specs and
+serialized `{"type": "ternary", ...}` payloads byte-for-byte compatible.
 `channels` order is `(apex, bottom-left, bottom-right)`; `handedness="right"`
-mirrors horizontally. `labels` (3-strings) are display labels for the
-vertices, defaulting to `channels`. `transform_visual_mapping` requires all
-three channels as `pd.Series`, normalizes rows by their sum (zero-total →
-NaN), and rewrites them into `x`/`y`.
+mirrors horizontally. `labels` (3-strings) are display labels for the vertices,
+defaulting to `channels`. `transform_visual_mapping` requires all three
+channels as `pd.Series`, normalizes rows by their sum (zero-total → NaN), and
+rewrites them into `x`/`y`.
 
 Helpers:
 

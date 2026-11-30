@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -121,6 +121,22 @@ def _validate_handedness(handedness) -> str:
     return handedness
 
 
+_TRIAXIS_CORNERS: tuple[str, str, str] = ("apex", "bottom_left", "bottom_right")
+"""Canonical corner names in the default ``slot_order``."""
+
+
+def _validate_slot_order(slot_order) -> tuple[str, str, str]:
+    if isinstance(slot_order, str) or not isinstance(slot_order, (tuple, list)):
+        raise TypeError("slot_order must be a sequence of three corner names")
+    order = tuple(slot_order)
+    if len(order) != 3 or set(order) != set(_TRIAXIS_CORNERS):
+        raise ValueError(
+            f"slot_order must be a permutation of {_TRIAXIS_CORNERS}, "
+            f"got {slot_order!r}"
+        )
+    return order
+
+
 def ternary_project(a, b, c, handedness: str = "left"):
     """
     Project ternary fractions onto local triangle coordinates.
@@ -149,14 +165,136 @@ def ternary_project(a, b, c, handedness: str = "left"):
 
 
 @dataclass(frozen=True)
-class TernaryCoord(Coord):
+class CoordTriaxis(Coord):
+    """
+    Generic triaxis projection onto a local equilateral triangle (Phase 23).
+
+    Consumes exactly three channels from a layer's visual mapping and rewrites
+    them into local ``x``/``y`` positions on the unit equilateral triangle. It
+    names no domain concepts: values are projected as-is unless
+    ``normalize=True``, in which case rows are divided by their channel sum
+    (zero-total rows become NaN). Non-fraction mapping entries (color, style,
+    ...) pass through untouched, keeping geoms projection-agnostic.
+
+    Attributes:
+        channels: Names of the three channels in the visual mapping.
+        handedness: "left" or "right"; mirrors the triangle horizontally.
+        labels: Optional display labels for the three vertices (defaults to
+            ``channels``).
+        slot_order: Corner assigned to each channel, a permutation of
+            ``("apex", "bottom_left", "bottom_right")``.
+        normalize: When true, rows are normalized by their channel sum before
+            projection (legacy :class:`TernaryCoord` behavior). The generic
+            coord leaves normalization to the stat
+            (:class:`~geofig_engine.core.stat.StatTriaxisFractions`).
+
+    ``CoordTriaxis`` only projects; placement (offset / scale / rotation) in
+    world space stays with :class:`~geofig_engine.core.link.LinkTransform`.
+    """
+
+    channels: tuple[str, str, str] = ("x", "y", "z")
+    handedness: str = "left"
+    labels: tuple[str, str, str] | None = None
+    slot_order: tuple[str, str, str] = _TRIAXIS_CORNERS
+    normalize: bool = False
+
+    _coord_name: ClassVar[str] = "triaxis"
+    _params_include_projection: ClassVar[bool] = True
+
+    def __init__(
+        self,
+        channels: tuple[str, str, str] = ("x", "y", "z"),
+        handedness: str = "left",
+        labels: tuple[str, str, str] | None = None,
+        slot_order: tuple[str, str, str] = _TRIAXIS_CORNERS,
+        normalize: bool = False,
+    ) -> None:
+        chans = _validate_ternary_channels(channels)
+        _validate_handedness(handedness)
+        order = _validate_slot_order(slot_order)
+        if not isinstance(normalize, bool):
+            raise ValueError(f"normalize must be a bool, got {normalize!r}")
+        object.__setattr__(self, "channels", chans)
+        object.__setattr__(self, "handedness", handedness)
+        labs = chans if labels is None else self._validate_labels(labels)
+        object.__setattr__(self, "labels", labs)
+        object.__setattr__(self, "slot_order", order)
+        object.__setattr__(self, "normalize", normalize)
+        params: dict[str, Any] = {"channels": list(chans), "handedness": handedness}
+        if type(self)._params_include_projection:
+            params["slot_order"] = list(order)
+            params["normalize"] = normalize
+        if labels is not None:
+            params["labels"] = list(labs)
+        super().__init__(name=type(self)._coord_name, params=params)
+
+    @staticmethod
+    def _validate_labels(labels) -> tuple[str, str, str]:
+        if not isinstance(labels, (tuple, list)) or len(labels) != 3:
+            raise ValueError(
+                f"labels must be a 3-tuple of strings, got {labels!r}"
+            )
+        if not all(isinstance(l, str) for l in labels):
+            raise ValueError(f"labels must be 3 strings, got {labels!r}")
+        return tuple(labels)
+
+    def _project(self, values):
+        """Project an ``(n, 3)`` array in channel order onto local x/y."""
+        corners = {
+            corner: values[:, i] for i, corner in enumerate(self.slot_order)
+        }
+        return ternary_project(
+            corners["apex"],
+            corners["bottom_left"],
+            corners["bottom_right"],
+            handedness=self.handedness,
+        )
+
+    def transform_visual_mapping(self, visual_mapping: dict, geom: Any) -> dict:
+        """Rewrite the three channels into local x/y positions."""
+        vm = dict(visual_mapping)
+        missing = [ch for ch in self.channels if ch not in vm]
+        if missing:
+            raise ValueError(
+                f"{type(self).__name__} requires mapping channels {missing!r} "
+                f"(configured channels: {list(self.channels)})"
+            )
+        series_list = []
+        for ch in self.channels:
+            val = vm[ch]
+            if not isinstance(val, pd.Series):
+                raise TypeError(
+                    f"{type(self).__name__} channel {ch!r} must map to a data "
+                    f"column (pd.Series), got {type(val).__name__}"
+                )
+            series_list.append(val)
+        frame = pd.concat(series_list, axis=1)
+        values = frame.to_numpy(dtype=float)
+        if self.normalize:
+            totals = values.sum(axis=1)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                values = np.where(
+                    totals[:, None] > 0, values / totals[:, None], np.nan
+                )
+        x, y = self._project(values)
+        for ch in self.channels:
+            vm.pop(ch, None)
+        vm["x"] = pd.Series(x, index=frame.index)
+        vm["y"] = pd.Series(y, index=frame.index)
+        return vm
+
+
+@dataclass(frozen=True)
+class TernaryCoord(CoordTriaxis):
     """
     Ternary projection for linked axes (Phase 14.5).
 
-    Consumes three fraction channels from a layer's visual mapping and
-    rewrites them into local ``x``/``y`` positions on the equilateral
-    triangle described by :func:`ternary_project`. Non-fraction mapping
-    entries (color, style, ...) pass through untouched, keeping geoms
+    Compatibility adapter over :class:`CoordTriaxis` that keeps the historical
+    ``("a", "b", "c")`` channel default and always normalizes rows by their
+    fraction sum. Consumes three fraction channels from a layer's visual
+    mapping and rewrites them into local ``x``/``y`` positions on the
+    equilateral triangle described by :func:`ternary_project`. Non-fraction
+    mapping entries (color, style, ...) pass through untouched, keeping geoms
     projection-agnostic.
 
     Attributes:
@@ -174,64 +312,23 @@ class TernaryCoord(Coord):
     handedness: str = "left"
     labels: tuple[str, str, str] | None = None
 
+    _coord_name: ClassVar[str] = "ternary"
+    _params_include_projection: ClassVar[bool] = False
+
     def __init__(
         self,
         channels: tuple[str, str, str] = ("a", "b", "c"),
         handedness: str = "left",
         labels: tuple[str, str, str] | None = None,
     ) -> None:
-        chans = _validate_ternary_channels(channels)
-        _validate_handedness(handedness)
-        object.__setattr__(self, "channels", chans)
-        object.__setattr__(self, "handedness", handedness)
-        labs = chans if labels is None else self._validate_labels(labels)
-        object.__setattr__(self, "labels", labs)
-        params: dict[str, Any] = {"channels": list(chans), "handedness": handedness}
-        if labels is not None:
-            params["labels"] = list(labs)
-        super().__init__(name="ternary", params=params)
+        super().__init__(
+            channels=channels,
+            handedness=handedness,
+            labels=labels,
+            slot_order=_TRIAXIS_CORNERS,
+            normalize=True,
+        )
 
-    @staticmethod
-    def _validate_labels(labels) -> tuple[str, str, str]:
-        if not isinstance(labels, (tuple, list)) or len(labels) != 3:
-            raise ValueError(
-                f"Ternary labels must be a 3-tuple of strings, got {labels!r}"
-            )
-        if not all(isinstance(l, str) for l in labels):
-            raise ValueError(f"Ternary labels must be 3 strings, got {labels!r}")
-        return tuple(labels)
-
-    def transform_visual_mapping(self, visual_mapping: dict, geom: Any) -> dict:
-        """Rewrite the three fraction channels into local x/y positions."""
-        vm = dict(visual_mapping)
-        missing = [ch for ch in self.channels if ch not in vm]
-        if missing:
-            raise ValueError(
-                f"TernaryCoord requires mapping channels {missing!r} "
-                f"(configured channels: {list(self.channels)})"
-            )
-        series_list = []
-        for ch in self.channels:
-            val = vm[ch]
-            if not isinstance(val, pd.Series):
-                raise TypeError(
-                    f"ternary channel {ch!r} must map to a data column "
-                    f"(pd.Series), got {type(val).__name__}"
-                )
-            series_list.append(val)
-        frame = pd.concat(series_list, axis=1)
-        values = frame.to_numpy(dtype=float)
-        totals = values.sum(axis=1)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            frac = np.where(
-                totals[:, None] > 0, values / totals[:, None], np.nan
-            )
-        x, y = ternary_project(*frac.T, handedness=self.handedness)
-        vm["x"] = pd.Series(x, index=frame.index)
-        vm["y"] = pd.Series(y, index=frame.index)
-        for ch in self.channels:
-            del vm[ch]
-        return vm
 
 
 # ---------------------------------------------------------------------------

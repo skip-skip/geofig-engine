@@ -43,6 +43,7 @@ from geofig_engine.core.coord import (
     CoordFixed,
     CoordGeo,
     CoordPolar,
+    CoordTriaxis,
     TernaryCoord,
     WGS84,
 )
@@ -304,6 +305,17 @@ def coord_from_dict(data: dict) -> Coord:
         return CoordPolar(**params)
     elif name == "fixed":
         return CoordFixed(**params)
+    elif name == "triaxis":
+        labels = params.get("labels")
+        return CoordTriaxis(
+            channels=tuple(params.get("channels", ("x", "y", "z"))),
+            handedness=params.get("handedness", "left"),
+            labels=None if labels is None else tuple(labels),
+            slot_order=tuple(
+                params.get("slot_order", ("apex", "bottom_left", "bottom_right"))
+            ),
+            normalize=params.get("normalize", False),
+        )
     elif name == "ternary":
         labels = params.get("labels")
         return TernaryCoord(

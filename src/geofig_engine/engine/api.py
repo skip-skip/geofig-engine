@@ -68,6 +68,7 @@ from geofig_engine.templates.radar import radar_builder
 from geofig_engine.templates.site_map import site_map_builder
 from geofig_engine.templates.stiff import stiff_builder
 from geofig_engine.templates.timeseries import timeseries_builder
+from geofig_engine.templates.triaxis import triaxis_builder
 
 
 #: Stub channels native builders merge under a user mapping so registry keys
@@ -236,6 +237,7 @@ TEMPLATES["anp_agp"] = anp_agp_builder
 TEMPLATES["nagph_nag"] = nagph_nag_builder
 TEMPLATES["piper"] = piper_builder
 TEMPLATES["stiff"] = stiff_builder
+TEMPLATES["triaxis"] = triaxis_builder
 
 
 # ---------------------------------------------------------------------------

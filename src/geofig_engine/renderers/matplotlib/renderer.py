@@ -24,7 +24,7 @@ from geofig_engine.core.coord import (
     CoordFlipped,
     CoordGeo,
     CoordPolar,
-    TernaryCoord,
+    CoordTriaxis,
 )
 from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
 from geofig_engine.core.layer import LayerSpec
@@ -243,12 +243,12 @@ def _draw_axis_arrow(
 def _child_local_bbox(child):
     """Local-space bounding box corners for a child FigureSpec.
 
-    TernaryCoord → unit triangle; CoordCartesian with axis ``limits`` (flat
-    ``xlim``/``ylim`` via AxisFormat) → that region (e.g. the diamond's
-    [0,100]²); everything else → unit square.
+    TernaryCoord / CoordTriaxis → unit triangle; CoordCartesian with axis
+    ``limits`` (flat ``xlim``/``ylim`` via AxisFormat) → that region (e.g. the
+    diamond's [0,100]²); everything else → unit square.
     """
     coord = child.coord
-    if isinstance(coord, TernaryCoord):
+    if isinstance(coord, CoordTriaxis):
         return [(0, 0), (1, 0), (0.5, SQRT3_2), (0, 0)]
     if isinstance(coord, CoordCartesian):
         axis = parse_axis_settings(child.settings, coord)
@@ -259,11 +259,28 @@ def _child_local_bbox(child):
     return [(0, 0), (1, 0), (0, 1), (1, 1)]
 
 
-def _draw_ternary_frame(ax, axis: AxisFormat, matrix, coord):
-    """Draw ternary triangle frame in local space, stamped by matrix.
+def _triaxis_steps(step: float) -> list[float]:
+    """Interior fractions at multiples of *step* strictly inside ``(0, 1)``."""
+    values: list[float] = []
+    index = 1
+    while True:
+        value = round(index * step, 12)
+        if value >= 1.0:
+            break
+        values.append(value)
+        index += 1
+    return values
 
-    Reads ions from coord.channels, reversals from coord.handedness, and all
-    styling/formatting from the parsed :class:`AxisFormat` (``axis``).
+
+def _draw_triaxis_frame(ax, axis: AxisFormat, matrix, coord):
+    """Draw a triaxis (triangular) frame in local space, stamped by matrix.
+
+    Dispatch target for both :class:`CoordTriaxis` and its compatibility
+    adapter :class:`TernaryCoord`. Reads channel labels from ``coord.labels``,
+    handedness from ``coord.handedness``, and all styling/formatting from the
+    parsed :class:`AxisFormat` (``axis``). Grid and tick spacing come from
+    ``axis.coord_grid_step`` / ``axis.coord_tick_step`` (fraction-of-edge
+    units); the defaults reproduce the historical 20/40/60/80 frame.
     """
     ions = list(coord.labels if coord.labels is not None else coord.channels)
     handedness = coord.handedness
@@ -293,8 +310,8 @@ def _draw_ternary_frame(ax, axis: AxisFormat, matrix, coord):
     tri_arr = np.array(tri_local, dtype=float)
     ax.plot(tri_arr[:, 0], tri_arr[:, 1], color="black", linewidth=frame_lw, zorder=2)
 
-    # -- internal grid at 20/40/60/80% (local space) --
-    for t in [0.2, 0.4, 0.6, 0.8]:
+    # -- internal grid at the configured grid step (local space) --
+    for t in _triaxis_steps(axis.coord_grid_step):
         family1 = [(t, 0), (t * 0.5, t * SQRT3_2)]
         family2 = [(t, 0), ((1 + t) / 2, (1 - t) * SQRT3_2)]
         family3 = [(t * 0.5, t * SQRT3_2), (1 - t * 0.5, t * SQRT3_2)]
@@ -304,9 +321,9 @@ def _draw_ternary_frame(ax, axis: AxisFormat, matrix, coord):
                     linewidth=grid_style.get("linewidth", 0.3),
                     linestyle=grid_style.get("linestyle", ":"), zorder=1)
 
-    # -- tick labels at 20/40/60/80% (world-side text) --
-    for tick_val in [0.2, 0.4, 0.6, 0.8]:
-        tick_str = str(int(tick_val * 100))
+    # -- tick labels at the configured tick step (world-side text) --
+    for tick_val in _triaxis_steps(axis.coord_tick_step):
+        tick_str = str(int(round(tick_val * 100)))
         inv = str(100 - int(tick_str))
 
         bottom_lbl = inv if rev_bottom else tick_str
@@ -832,10 +849,10 @@ class MatplotlibRenderer(BaseRenderer):
 
         Top-level specs with no declared frame (plain line/timeseries charts,
         histograms, etc.) keep native matplotlib axes. A spec becomes "framed"
-        when it is ternary (a triangle frame) or cartesian with explicit
+        when it is triaxis (a triangle frame) or cartesian with explicit
         world limits — the same conditions under which ``_draw_frame`` draws.
         """
-        if isinstance(spec.coord, TernaryCoord):
+        if isinstance(spec.coord, CoordTriaxis):
             return True
         if isinstance(spec.coord, CoordCartesian):
             axis = parse_axis_settings(spec.settings, spec.coord)
@@ -899,7 +916,7 @@ class MatplotlibRenderer(BaseRenderer):
                 )
                 ax.set_xlim(xlim)
                 ax.set_ylim(ylim)
-        if isinstance(spec.coord, TernaryCoord):
+        if isinstance(spec.coord, CoordTriaxis):
             # The equilateral triangle requires 1:1 data units. Top-level
             # cartesian frames (e.g. the wide Stiff box) keep the default
             # aspect so the frame fills the figure instead of collapsing.
@@ -1149,8 +1166,8 @@ class MatplotlibRenderer(BaseRenderer):
             matrix = spec.transform.matrix()
         matrix = matrix if matrix is not None else np.eye(3)
         axis = parse_axis_settings(spec.settings, spec.coord)
-        if isinstance(spec.coord, TernaryCoord):
-            _draw_ternary_frame(ax, axis, matrix, spec.coord)
+        if isinstance(spec.coord, CoordTriaxis):
+            _draw_triaxis_frame(ax, axis, matrix, spec.coord)
         elif (
             isinstance(spec.coord, CoordCartesian)
             and axis.xlim is not None

@@ -10,6 +10,7 @@ from geofig_engine.core.coord import (
     CoordPolar,
     CoordFixed,
     CoordGeo,
+    CoordTriaxis,
     WGS84,
 )
 
@@ -35,6 +36,56 @@ class TestCoordCartesian:
 class TestCoordFlipped:
     def test_name(self):
         assert CoordFlipped().name == "flipped"
+
+
+class TestCoordTriaxis:
+    def test_defaults(self):
+        c = CoordTriaxis()
+        assert c.name == "triaxis"
+        assert c.channels == ("x", "y", "z")
+        assert c.handedness == "left"
+        assert c.slot_order == ("apex", "bottom_left", "bottom_right")
+        assert c.normalize is False
+        assert c.labels == ("x", "y", "z")
+
+    def test_params_include_projection_options(self):
+        params = CoordTriaxis().params
+        assert params["channels"] == ["x", "y", "z"]
+        assert params["slot_order"] == ["apex", "bottom_left", "bottom_right"]
+        assert params["normalize"] is False
+
+    def test_custom_slot_order_and_labels(self):
+        c = CoordTriaxis(
+            channels=("top", "left", "right"),
+            slot_order=("bottom_left", "bottom_right", "apex"),
+            labels=("A", "B", "C"),
+            normalize=True,
+        )
+        assert c.channels == ("top", "left", "right")
+        assert c.slot_order == ("bottom_left", "bottom_right", "apex")
+        assert c.labels == ("A", "B", "C")
+        assert c.normalize is True
+
+    def test_invalid_slot_order_raises(self):
+        with pytest.raises(ValueError, match="slot_order"):
+            CoordTriaxis(slot_order=("apex", "apex", "bottom_left"))
+        with pytest.raises(TypeError, match="slot_order"):
+            CoordTriaxis(slot_order="apex")  # type: ignore[arg-type]
+
+    def test_non_bool_normalize_raises(self):
+        with pytest.raises(ValueError, match="normalize"):
+            CoordTriaxis(normalize=1)  # type: ignore[arg-type]
+
+    def test_ternary_coord_is_compatibility_subclass(self):
+        from geofig_engine.core.coord import TernaryCoord
+
+        assert issubclass(TernaryCoord, CoordTriaxis)
+        ternary = TernaryCoord()
+        assert ternary.name == "ternary"
+        assert ternary.channels == ("a", "b", "c")
+        assert ternary.normalize is True
+        # Legacy params stay byte-for-byte compatible.
+        assert ternary.params == {"channels": ["a", "b", "c"], "handedness": "left"}
 
 
 class TestCoordPolar:

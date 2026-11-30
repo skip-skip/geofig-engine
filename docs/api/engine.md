@@ -173,6 +173,18 @@ template-specific settings are read from `settings` (renderer keys such as
 `figsize`, `title`, and `grid` live there too). The `piper` / `stiff` spec
 builders consume only `mapping` / `settings`.
 
+The seeded `triaxis` key is the generic layer-recipe path for three-slot
+figures: it binds `x` / `y` / `z` mapping slots (with `a` / `b` / `c` proxies)
+into a `StatTriaxisFractions` point layer and projects the normalized output
+with `CoordTriaxis` onto a local equilateral triangle. Set `grid_step` /
+`tick_step` in `settings` to change the triangle grid and tick spacing; the
+defaults reproduce the 20/40/60/80 appearance.
+
+```python
+render_template(df, "triaxis")  # df has x / y / z columns
+render_template(df, "triaxis", mapping={"a": "ca", "b": "mg", "c": "na"})
+```
+
 ### `register_template(name, builder)`
 
 Registers (or **overrides**) a builder under `name`. `name` must be a string

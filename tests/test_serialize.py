@@ -25,6 +25,8 @@ from geofig_engine.core.coord import (
     CoordFlipped,
     CoordPolar,
     CoordFixed,
+    CoordTriaxis,
+    TernaryCoord,
 )
 from geofig_engine.core.facet import FacetNull, FacetWrap, FacetGrid
 from geofig_engine.core.scale import (
@@ -184,6 +186,24 @@ class TestCoordSerialize:
         assert type(restored) is CoordFixed
         assert restored.params["ratio"] == 0.5
         assert restored.aspect_ratio() == 0.5
+
+    def test_coord_triaxis_roundtrip(self):
+        g = CoordTriaxis()
+        d = coord_to_dict(g)
+        assert d["type"] == "triaxis"
+        assert d["params"]["channels"] == ["x", "y", "z"]
+        restored = coord_from_dict(d)
+        assert type(restored) is CoordTriaxis
+        assert restored.channels == ("x", "y", "z")
+        assert restored.normalize is False
+
+    def test_coord_triaxis_legacy_ternary_alias(self):
+        restored = coord_from_dict(
+            {"type": "ternary", "params": {"channels": ["a", "b", "c"]}}
+        )
+        assert type(restored) is TernaryCoord
+        assert restored.channels == ("a", "b", "c")
+        assert restored.normalize is True
 
     def test_coord_unknown_type_raises(self):
         with pytest.raises(ValueError, match="Unknown coord type"):

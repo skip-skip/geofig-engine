@@ -73,6 +73,7 @@ EXPECTED_PROXIES: dict[str, dict[str, list[str]]] = {
         "class": ["particle_class"],
         "area": ["particle_area"],
     },
+    "triaxis": {"x": ["a"], "y": ["b"], "z": ["c"]},
 }
 
 
@@ -227,6 +228,19 @@ class TestDeclaredContracts:
         assert fields["y"]["candidates"][0] == "latitude"
         assert "boundary" in fields
         assert "label" in fields
+
+    def test_triaxis_exposes_canonical_xyz_with_abc_proxies(self):
+        fields = _fields("triaxis")
+        assert fields["x"]["key"] == "x"
+        assert fields["x"]["proxies"] == ["a"]
+        assert fields["y"]["key"] == "y"
+        assert fields["y"]["proxies"] == ["b"]
+        assert fields["z"]["key"] == "z"
+        assert fields["z"]["proxies"] == ["c"]
+        payload = describe_template("triaxis")
+        assert payload["template"]["source"] == "declared"
+        assert payload["template"]["complete"] is True
+        json.dumps(payload, allow_nan=False)
 
     def test_spec_recipes_publish_data_columns_without_layer_mappings(self):
         piper = describe_template("piper")["template"]

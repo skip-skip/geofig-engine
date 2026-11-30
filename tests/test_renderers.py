@@ -7,7 +7,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import pytest
 
-from geofig_engine.core.coord import CoordCartesian, CoordFlipped, CoordFixed, CoordGeo, CoordPolar
+from geofig_engine.core.coord import CoordCartesian, CoordFlipped, CoordFixed, CoordGeo, CoordPolar, CoordTriaxis
 from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
 from geofig_engine.core.geom import Geom, GeomArea, GeomBar, GeomBoundary, GeomBox, GeomErrorbar, GeomFunctionLine, GeomImageInset, GeomLabel, GeomLine, GeomPoint, GeomRibbon, GeomSitePoint, GeomStepLine, GeomText, GeomViolin
 from geofig_engine.core.layer import LayerSpec
@@ -1420,3 +1420,66 @@ class TestGeoGeomHandlers:
             assert handler(ax, layer, 1, coord=CoordPolar()) is NotImplemented
         finally:
             plt.close(fig)
+
+
+class TestTriaxisFrame:
+    @staticmethod
+    def _spec(settings=None):
+        layer = LayerSpec(
+            geom=GeomPoint(),
+            stat=StatIdentity(),
+            visual_mapping={
+                "x": pd.Series([1.0, 0.0]),
+                "y": pd.Series([0.0, 1.0]),
+                "z": pd.Series([0.0, 0.0]),
+            },
+        )
+        return FigureSpec(
+            data=pd.DataFrame({"v": [0.0, 1.0]}),
+            mappings={},
+            settings=settings or {},
+            context={},
+            template_name="triaxis",
+            coord=CoordTriaxis(),
+            layers=[layer],
+        )
+
+    def test_renders_equilateral_triangle_frame(self):
+        fig = MatplotlibRenderer().render(self._spec())
+        ax = fig.axes[0]
+        assert ax.get_aspect() == 1
+        texts = [t.get_text() for t in ax.texts]
+        for label in ("x", "y", "z"):
+            assert label in texts
+        # Outline + four interior grid steps x three families.
+        assert len(ax.lines) == 13
+
+    def test_grid_step_settings_change_spacing(self):
+        fig = MatplotlibRenderer().render(self._spec({"grid_step": 0.5}))
+        ax = fig.axes[0]
+        # Outline + one interior step x three families.
+        assert len(ax.lines) == 4
+
+    def test_child_triaxis_honors_link_transform(self):
+        import dataclasses
+
+        from geofig_engine.core.link import LinkTransform
+
+        child = dataclasses.replace(
+            self._spec(), transform=LinkTransform().translate(10.0, 5.0)
+        )
+        parent = FigureSpec(
+            data=pd.DataFrame({"v": []}, dtype=float),
+            mappings={},
+            settings={"figsize": (8, 8)},
+            context={},
+            template_name="parent",
+            children=(child,),
+        )
+        ax = MatplotlibRenderer().render(parent).axes[0]
+        xlo, xhi = ax.get_xlim()
+        ylo, yhi = ax.get_ylim()
+        height = np.sqrt(3.0) / 2.0
+        # Local triangle bbox [0, 1] x [0, height] translated by (10, 5).
+        assert 9.5 < xlo < 10.0 < xhi
+        assert ylo < 5.0 and yhi > 5.0 + height

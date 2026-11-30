@@ -1034,6 +1034,54 @@ def test_top_level_ternary_renders_triangle():
     assert ax.get_aspect() == 1
 
 
+def _render_triaxis(settings):
+    from geofig_engine.core.coord import CoordTriaxis
+    from geofig_engine.core.geom import GeomPoint
+    from geofig_engine.core.layer import LayerSpec
+    from geofig_engine.core.stat import StatIdentity
+
+    coord = CoordTriaxis()
+    layer = LayerSpec(
+        geom=GeomPoint(),
+        stat=StatIdentity(),
+        visual_mapping={
+            "x": pd.Series([1.0, 0.0], dtype=float),
+            "y": pd.Series([0.0, 1.0], dtype=float),
+            "z": pd.Series([0.0, 0.0], dtype=float),
+        },
+    )
+    return _render_single_top(settings, coord=coord, layers=[layer])
+
+
+def test_triaxis_default_grid_tick_steps_preserved():
+    ax = _render_triaxis({})
+    texts = [t.get_text() for t in ax.texts]
+    for label in ("20", "40", "60", "80"):
+        assert label in texts
+    # Outline + 4 interior steps x 3 grid families.
+    assert len(ax.lines) == 13
+    assert ax.get_aspect() == 1
+
+
+def test_triaxis_grid_step_changes_grid_line_count():
+    coarse = _render_triaxis({"grid_step": 0.5})
+    # Outline + 1 interior step x 3 grid families.
+    assert len(coarse.lines) == 4
+    # Tick labels follow the grid step when tick_step is unset.
+    texts = [t.get_text() for t in coarse.texts]
+    assert "50" in texts
+    assert "20" not in texts
+
+
+def test_triaxis_tick_step_changes_tick_labels_independently():
+    ax = _render_triaxis({"grid_step": 0.2, "tick_step": 0.5})
+    texts = [t.get_text() for t in ax.texts]
+    assert "50" in texts
+    assert "20" not in texts
+    # Grid spacing stays at the finer 0.2 step (outline + 4 x 3).
+    assert len(ax.lines) == 13
+
+
 def test_ternary_ion_labels_are_standalone_and_arrows_opt_in():
     from geofig_engine.core.geom import GeomLine
     from geofig_engine.core.layer import LayerSpec

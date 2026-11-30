@@ -681,11 +681,14 @@ WP: `22_wp1_mapping_proxy_names` (complete). WP:
 Adds the canonical `z` geom channel and a generic `StatTriaxisFractions` that
 normalizes three grouped numeric source columns into canonical `x` / `y` / `z`
 fractions or percentages, so triaxis coords and renderers can consume canonical
-channels without domain-specific column names. This work package establishes
-only the stat and channel primitives; coords, renderers, seeded templates, and
-the unified recipe model follow in later work packages. Target: next MINOR
-release (v0.8.0).
+channels without domain-specific column names. Later work packages generalize
+the ternary coord/frame into `CoordTriaxis`, seed a standalone `triaxis`
+template, and build the unified recipe model. Target: next MINOR release
+(v0.8.0).
 
-WP: `23_wp1_canonical_z_and_triaxis_stat` (in progress).
+WP: `23_wp1_canonical_z_and_triaxis_stat` (complete),
+`23_wp2_triaxis_coord_and_renderer` (complete; generic `CoordTriaxis`, settings-
+driven `_draw_triaxis_frame`, and a seeded `triaxis` key with `a`/`b`/`c`
+proxies).
 
 ---
