@@ -693,8 +693,8 @@ class StatStreams(Stat):
     allow_additional=False,
     notes=("Coordinates, grouping, labels, and boundary flags are auto-detected when no mapping is supplied.",),
     mapping_fields=[
-        mapping_field("x", candidates=X_CANDIDATES, accepted_types=("number",), description="Longitude/easting column.", layer="points"),
-        mapping_field("y", candidates=Y_CANDIDATES, accepted_types=("number",), description="Latitude/northing column.", layer="points"),
+        mapping_field("x", candidates=X_CANDIDATES, accepted_types=("number",), label="Longitude/easting", proxies=("longitude", "lon", "easting"), description="Longitude/easting column (longitude / lon / easting).", layer="points"),
+        mapping_field("y", candidates=Y_CANDIDATES, accepted_types=("number",), label="Latitude/northing", proxies=("latitude", "lat", "northing"), description="Latitude/northing column (latitude / lat / northing).", layer="points"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Override for point grouping color.", layer="points"),
         mapping_field("boundary", candidates=BOUNDARY_CANDIDATES, accepted_types=("boolean", "number"), description="Boundary-flag column.", layer="boundary"),
         mapping_field("label", candidates=LABEL_CANDIDATES, accepted_types=("category",), description="Site/well name column.", layer="labels"),

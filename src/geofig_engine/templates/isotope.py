@@ -80,8 +80,8 @@ def _load_functions(
     name="isotope",
     summary="Isotope scatter plot with water-isotope reference lines.",
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("number",), description="δ18O value column.", layer="point"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="δD value column.", layer="point"),
+        mapping_field("x", required=True, default="x", accepted_types=("number",), label="δ18O", proxies=("d18O",), description="δ18O value column (d18O).", layer="point"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="δD", proxies=("dD", "deuterium"), description="δD value column (dD / deuterium).", layer="point"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Point color grouping or constant.", layer="point"),
         mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
         mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),

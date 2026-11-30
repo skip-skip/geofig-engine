@@ -22,8 +22,8 @@ NPR_NNP_DEFAULTS: dict[str, Any] = {
     name="npr_nnp",
     summary="NPR vs NNP acid-rock-drainage classification plot.",
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("number",), description="NPR column.", layer="point"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="NNP column.", layer="point"),
+        mapping_field("x", required=True, default="x", accepted_types=("number",), label="NPR", proxies=("npr",), description="NPR column (npr).", layer="point"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="NNP", proxies=("nnp",), description="NNP column (nnp).", layer="point"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Point color grouping or constant.", layer="point"),
         mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
         mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),

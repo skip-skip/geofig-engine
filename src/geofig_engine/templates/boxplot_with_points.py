@@ -20,8 +20,8 @@ from geofig_engine.engine.template_description import mapping_field, template_me
     name="boxplot_with_points",
     summary="Box plot with overlaid jittered points sharing one mapping.",
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("category",), description="Grouping column for boxes and points.", layer="box"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Numeric value column.", layer="box"),
+        mapping_field("x", required=True, default="x", accepted_types=("category",), label="Group", proxies=("group",), description="Grouping column for boxes and points (group).", layer="box"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="Value", proxies=("value",), description="Numeric value column (value).", layer="box"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Shared color grouping or constant.", layer="box"),
         mapping_field("style", accepted_types=("category",), binding="column_or_value", description="Box line style.", layer="box"),
         mapping_field("width", accepted_types=("number",), binding="column_or_value", description="Box width.", layer="box"),

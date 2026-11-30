@@ -423,13 +423,13 @@ class StatParticleOverlay(Stat):
     allow_additional=False,
     notes=("Most columns are auto-detected by candidate name; mapping overrides are optional.",),
     mapping_fields=[
-        mapping_field("x", candidates=X_CANDIDATES, accepted_types=("number",), description="Centroid x column.", layer="points"),
-        mapping_field("y", candidates=Y_CANDIDATES, accepted_types=("number",), description="Centroid y column.", layer="points"),
+        mapping_field("x", candidates=X_CANDIDATES, accepted_types=("number",), label="Centroid x", proxies=("centroid_x",), description="Centroid x column (centroid_x).", layer="points"),
+        mapping_field("y", candidates=Y_CANDIDATES, accepted_types=("number",), label="Centroid y", proxies=("centroid_y",), description="Centroid y column (centroid_y).", layer="points"),
         mapping_field("image", candidates=IMAGE_CANDIDATES, accepted_types=("array",), description="Column holding image arrays.", layer="image"),
         mapping_field("contour_x", candidates=CONTOUR_X_CANDIDATES, accepted_types=("array",), description="Contour vertex x-list column.", layer="boundary"),
         mapping_field("contour_y", candidates=CONTOUR_Y_CANDIDATES, accepted_types=("array",), description="Contour vertex y-list column.", layer="boundary"),
-        mapping_field("class", candidates=CLASS_CANDIDATES, accepted_types=("category",), description="Particle class/phase column.", layer="points"),
-        mapping_field("area", candidates=AREA_CANDIDATES, accepted_types=("number",), description="Measured particle-area column.", layer="points"),
+        mapping_field("class", candidates=CLASS_CANDIDATES, accepted_types=("category",), label="Particle class", proxies=("particle_class",), description="Particle class/phase column (particle_class).", layer="points"),
+        mapping_field("area", candidates=AREA_CANDIDATES, accepted_types=("number",), label="Particle area", proxies=("particle_area",), description="Measured particle-area column (particle_area).", layer="points"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Override for point color on the points layer.", layer="points"),
     ],
     data_requirements=[

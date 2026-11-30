@@ -7,6 +7,7 @@ Covers the pipeline builders plus the ten legacy keys. The eight
 """
 
 import hashlib
+import json
 import math
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import numpy as np
 import pytest
 import pandas as pd
 
@@ -514,3 +516,79 @@ class TestMappingProxyAliases:
         specs = build_template_specs(frame, recipe, mapping={"theta": "y"})
         assert list(specs[0].layers[0].visual_mapping["x"]) == list(frame["x"])
         assert list(specs[0].layers[0].visual_mapping["y"]) == list(frame["y"])
+
+
+class TestProxyCatalog:
+    SITE_MAP_SETTINGS = {"basemap": None, "contours": None, "streams": None}
+
+    CASES = {
+        "isotope": ({"x": "x", "y": "y"}, {"d18O": "x", "dD": "y"}),
+        "timeseries": ({"x": "x", "y": "y"}, {"time": "x", "value": "y"}),
+        "site_map": (
+            {"x": "longitude", "y": "latitude"},
+            {"longitude": "longitude", "latitude": "latitude"},
+        ),
+        "boxplot_with_points": (
+            {"x": "group", "y": "x"},
+            {"group": "group", "value": "x"},
+        ),
+        "histogram": ({"x": "x"}, {"value": "x"}),
+        "anp_agp": ({"x": "x", "y": "y"}, {"agp": "x", "anp": "y"}),
+        "npr_nnp": ({"x": "x", "y": "y"}, {"npr": "x", "nnp": "y"}),
+        "nagph_nag": ({"x": "x", "y": "y"}, {"nag_ph": "x", "nag": "y"}),
+        "particle_overlay": (
+            {"x": "x", "y": "y", "class": "class", "area": "area"},
+            {
+                "centroid_x": "x",
+                "centroid_y": "y",
+                "particle_class": "class",
+                "particle_area": "area",
+            },
+        ),
+    }
+
+    @staticmethod
+    def _frame(key: str):
+        if key == "site_map":
+            return pd.DataFrame(
+                {
+                    "longitude": [-116.5, -116.4],
+                    "latitude": [41.2, 41.1],
+                    "facility": ["A", "B"],
+                    "name": ["MW-1", "MW-2"],
+                }
+            )
+        if key == "particle_overlay":
+            image = np.arange(4).reshape(2, 2)
+            return pd.DataFrame(
+                {
+                    "x": [1.0, 2.0],
+                    "y": [3.0, 4.0],
+                    "class": ["a", "b"],
+                    "area": [10.0, 20.0],
+                    "contour_x": [[0.0, 1.0, 1.0, 0.0], [2.0, 3.0, 3.0, 2.0]],
+                    "contour_y": [[0.0, 0.0, 1.0, 0.0], [2.0, 2.0, 3.0, 2.0]],
+                    "image": [image, image],
+                }
+            )
+        return make_df()
+
+    @classmethod
+    def _snapshot(cls, key: str, mapping: dict) -> str:
+        settings = cls.SITE_MAP_SETTINGS if key == "site_map" else None
+        specs = build_template_specs(
+            cls._frame(key), key, mapping=mapping, settings=settings
+        )
+        payload = [figure_spec_to_dict(spec) for spec in specs]
+        return json.dumps(
+            payload,
+            sort_keys=True,
+            default=lambda value: value.tolist()
+            if hasattr(value, "tolist")
+            else str(value),
+        )
+
+    @pytest.mark.parametrize("key", sorted(CASES))
+    def test_proxy_matches_canonical(self, key):
+        canonical, proxied = self.CASES[key]
+        assert self._snapshot(key, proxied) == self._snapshot(key, canonical)

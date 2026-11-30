@@ -15,6 +15,12 @@ than the next MAJOR** (>= 1.0.0).
   before a template builder runs, including `mapping_consumed=True` builders.
   `pie` and `radar` expose `theta` for `x` and `r` for `y`. Template-description
   schema is now version 2; descriptors publish `proxies` on every mapping field.
+- **Domain-specific proxy catalog** (Phase 22): `isotope`, `timeseries`,
+  `site_map`, `boxplot_with_points`, `histogram`, `anp_agp`, `npr_nnp`,
+  `nagph_nag`, and `particle_overlay` publish template-scoped aliases for their
+  domain-specific canonical fields (for example `d18O` / `dD`, `time` / `date`,
+  `longitude` / `latitude`, and `centroid_x` / `centroid_y`). Canonical keys and
+  rendering behavior are unchanged.
 
 ## [v0.6.0] - 2026-11-29
 

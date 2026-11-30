@@ -662,10 +662,13 @@ Extends the Phase 21 mapping contract with per-template aliases so a polar
 template can describe canonical `x` / `y` channels as `theta` / `r`. Proxies are
 declared on `MappingField`, published in version-2 descriptions, and normalized
 to canonical keys before builders see the mapping, including builders that
-consume the mapping themselves. `pie` and `radar` are the first proof case;
-the wider domain catalog and removal of the unused typing enums are tracked in
-separate WPs. Target: next MINOR release (v0.7.0).
+consume the mapping themselves. `pie` and `radar` are the first proof case; the
+domain catalog now covers `isotope`, `timeseries`, `site_map`,
+`boxplot_with_points`, `histogram`, `anp_agp`, `npr_nnp`, `nagph_nag`, and
+`particle_overlay`. Removal of the unused typing enums remains tracked in WP2.
+Target: next MINOR release (v0.7.0).
 
-WP: `22_wp1_mapping_proxy_names` (in progress).
+WP: `22_wp1_mapping_proxy_names` (complete). WP: `22_wp3_proxy_catalog` (in
+progress).
 
 ---

@@ -376,6 +376,43 @@ side-effect-free. Notable declarations:
 - `piper` and `stiff` expose required data columns and no misleading layer
   mappings; both disable iterator/facet capabilities.
 
+### Mapping proxy catalog
+
+Templates may publish template-scoped aliases on a canonical mapping key via
+`mapping_field(..., proxies=(...))`. A proxy is accepted in `mapping=` and
+normalized to its canonical key before the builder runs; canonical keys remain
+valid, so existing callers are unaffected. The same proxy may mean different
+things in different templates — `value` is `x` for `histogram` but `y` for
+`timeseries` and `boxplot_with_points`. Names are case-sensitive, notably
+`d18O` / `dD`.
+
+| Template | Canonical field | Proxy name(s) |
+| --- | --- | --- |
+| `isotope` | `x` | `d18O` |
+| `isotope` | `y` | `dD`, `deuterium` |
+| `timeseries` | `x` | `time`, `date` |
+| `timeseries` | `y` | `value` |
+| `site_map` | `x` | `longitude`, `lon`, `easting` |
+| `site_map` | `y` | `latitude`, `lat`, `northing` |
+| `boxplot_with_points` | `x` | `group` |
+| `boxplot_with_points` | `y` | `value` |
+| `histogram` | `x` | `value` |
+| `anp_agp` | `x` | `agp` |
+| `anp_agp` | `y` | `anp` |
+| `npr_nnp` | `x` | `npr` |
+| `npr_nnp` | `y` | `nnp` |
+| `nagph_nag` | `x` | `nag_ph` |
+| `nagph_nag` | `y` | `nag` |
+| `particle_overlay` | `x` | `centroid_x` |
+| `particle_overlay` | `y` | `centroid_y` |
+| `particle_overlay` | `class` | `particle_class` |
+| `particle_overlay` | `area` | `particle_area` |
+
+`pie` / `radar` (`theta` / `r`) are part of the same mechanism and are listed in
+[engine.md](engine.md#describetemplatetemplate--describetemplates). Proxies do
+not change renderer, coord, stat, or data-requirement behavior. Supplying both a
+proxy and its canonical key, or two proxies for one key, raises `ValueError`.
+
 See [engine.md](engine.md#describetemplatetemplate--describetemplates) for the
 full envelope and field schema.
 

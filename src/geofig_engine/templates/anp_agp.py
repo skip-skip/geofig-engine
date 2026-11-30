@@ -22,8 +22,8 @@ ANP_AGP_DEFAULTS: dict[str, Any] = {
     name="anp_agp",
     summary="ANP vs AGP classification plot with ratio reference lines.",
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("number",), description="AGP column.", layer="point"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="ANP column.", layer="point"),
+        mapping_field("x", required=True, default="x", accepted_types=("number",), label="AGP", proxies=("agp",), description="AGP column (agp).", layer="point"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="ANP", proxies=("anp",), description="ANP column (anp).", layer="point"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Point color grouping or constant.", layer="point"),
         mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
         mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),

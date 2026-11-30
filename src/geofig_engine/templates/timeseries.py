@@ -30,8 +30,8 @@ TIMESERIES_DEFAULTS: dict[str, Any] = {
     name="timeseries",
     summary="Time-series line and point plot sharing one mapping.",
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("datetime", "number"), description="Time/date column.", layer="line"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), description="Value column.", layer="line"),
+        mapping_field("x", required=True, default="x", accepted_types=("datetime", "number"), label="Time/date", proxies=("time", "date"), description="Time/date column (time / date).", layer="line"),
+        mapping_field("y", required=True, default="y", accepted_types=("number",), label="Value", proxies=("value",), description="Value column (value).", layer="line"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Series color grouping or constant.", layer="line"),
         mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Point marker grouping or constant.", layer="point"),
         mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Point size column or constant.", layer="point"),

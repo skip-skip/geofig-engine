@@ -22,7 +22,7 @@ HISTOGRAM_DEFAULTS: dict[str, Any] = {
     summary="Bar histogram with optional grouping and transparency.",
     allow_additional=False,
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("number", "datetime"), description="Column to bin.", layer="bar"),
+        mapping_field("x", required=True, default="x", accepted_types=("number", "datetime"), label="Value", proxies=("value",), description="Column to bin (value).", layer="bar"),
         mapping_field("color", accepted_types=("category",), binding="column_or_value", description="Optional grouping column.", layer="bar"),
         mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Optional opacity column or constant.", layer="bar"),
     ],

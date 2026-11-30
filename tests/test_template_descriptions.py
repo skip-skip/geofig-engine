@@ -56,6 +56,26 @@ def _fields(key: str) -> dict[str, dict]:
     }
 
 
+EXPECTED_PROXIES: dict[str, dict[str, list[str]]] = {
+    "pie": {"x": ["theta"], "y": ["r"]},
+    "radar": {"x": ["theta"], "y": ["r"]},
+    "isotope": {"x": ["d18O"], "y": ["dD", "deuterium"]},
+    "timeseries": {"x": ["time", "date"], "y": ["value"]},
+    "site_map": {"x": ["longitude", "lon", "easting"], "y": ["latitude", "lat", "northing"]},
+    "boxplot_with_points": {"x": ["group"], "y": ["value"]},
+    "histogram": {"x": ["value"]},
+    "anp_agp": {"x": ["agp"], "y": ["anp"]},
+    "npr_nnp": {"x": ["npr"], "y": ["nnp"]},
+    "nagph_nag": {"x": ["nag_ph"], "y": ["nag"]},
+    "particle_overlay": {
+        "x": ["centroid_x"],
+        "y": ["centroid_y"],
+        "class": ["particle_class"],
+        "area": ["particle_area"],
+    },
+}
+
+
 def _simple_builder(name: str = "custom"):
     def builder(mapping=None, settings=None, **_):
         return TemplateRecipe(
@@ -141,13 +161,17 @@ class TestMappingProxies:
             assert payload["template"]["complete"] is True
             json.dumps(payload, allow_nan=False)
 
-    def test_only_polar_templates_expose_proxies(self):
-        proxied = {
-            descriptor["key"]
-            for descriptor in describe_templates()["templates"]
-            if any(field["proxies"] for field in descriptor["mapping"]["fields"])
-        }
-        assert proxied == {"pie", "radar"}
+    def test_exact_proxy_catalog(self):
+        for descriptor in describe_templates()["templates"]:
+            fields = {
+                field["key"]: field["proxies"]
+                for field in descriptor["mapping"]["fields"]
+                if field["proxies"]
+            }
+            expected = EXPECTED_PROXIES.get(descriptor["key"], {})
+            assert fields == expected, descriptor["key"]
+            assert all(key in _fields(descriptor["key"]) for key in expected)
+            json.dumps(describe_template(descriptor["key"]), allow_nan=False)
 
     def test_descriptor_validator_requires_proxy_lists(self):
         payload = describe_template("pie")
