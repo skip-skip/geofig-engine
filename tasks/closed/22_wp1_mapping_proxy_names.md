@@ -1,6 +1,6 @@
 # Template-scoped mapping proxy names
 
-**Status**: open
+**Status**: complete
 **Phase**: 22
 **Version target**: v0.7.0
 **Dependencies**: `21_wp1_template_description_api.md`
