@@ -414,8 +414,9 @@ side-effect-free. Notable declarations:
 ### Mapping proxy catalog
 
 Templates may publish template-scoped aliases on a canonical mapping key via
-`mapping_field(..., proxies=(...))`. A proxy is accepted in `mapping=` and
-normalized to its canonical key before the builder runs; canonical keys remain
+`mapping_field(..., proxies=(...))` and declare the owning layer with
+`mapping_field(..., layer=...)`. A proxy is accepted in `mapping=` and
+normalized to its owning field before the builder runs; canonical keys remain
 valid, so existing callers are unaffected. The same proxy may mean different
 things in different templates — `value` is `x` for `histogram` but `y` for
 `timeseries` and `boxplot_with_points`. Names are case-sensitive, notably
@@ -447,6 +448,16 @@ things in different templates — `value` is `x` for `histogram` but `y` for
 [engine.md](engine.md#describetemplatetemplate--describetemplates). Proxies do
 not change renderer, coord, stat, or data-requirement behavior. Supplying both a
 proxy and its canonical key, or two proxies for one key, raises `ValueError`.
+
+### Layer-qualified keys
+
+Every mapping field also publishes `qualified_key` = `layer.key`, or the plain
+canonical key when no layer is declared. When several layers legitimately reuse
+the same canonical name, bind each one with its qualified key or one of its
+proxies; the bare canonical key raises `ValueError` naming the available
+qualified keys and proxies. Supplying a qualified key and a proxy for the same
+field also raises `ValueError`. Descriptors use template-description schema
+version 3.
 
 See [engine.md](engine.md#describetemplatetemplate--describetemplates) for the
 full envelope and field schema.

@@ -54,7 +54,7 @@ def render_template(
 | --- | --- | --- |
 | `data` | `pd.DataFrame \| DataProvider \| np.ndarray` | A `DataProvider` passes through; a `pd.DataFrame` is wrapped in `DataFrameProvider`; an ndarray is wrapped in a frame with **string positional columns** (`"0"`, `"1"`, …) so mappings can address it (e.g. a dendrogram linkage matrix). |
 | `template` | `str \| FigureTemplate \| TemplateRecipe \| SpecRecipe \| dict` | A registry **key** (resolved via `get_template`), or a `FigureTemplate` / duck-typed recipe (anything exposing `name`/`layers`/`coord`/`default_settings`) adapted via `recipe_from`. A `SpecRecipe` builds `FigureSpec`s directly. |
-| `mapping` | `dict[str, Any] \| None` | Per-layer mapping override, merged over the recipe layers. Only channels the layer already binds to a **string source** are remapped, so scalar-literal channels (fixed annotation text, …) are left intact. For `SpecRecipe` keys it is passed to `build_specs`. |
+| `mapping` | `dict[str, Any] \| None` | Per-layer mapping override, merged over the recipe layers. Declared canonical keys bind globally when unique; `layer.key` qualified keys and proxies bind to their owning layer. Only channels the layer already binds to a **string source** are remapped, so scalar-literal channels (fixed annotation text, …) are left intact. For `SpecRecipe` keys it is passed to `build_specs`. |
 | `settings` | `dict[str, Any] \| None` | User settings merged **on top of** the recipe's `default_settings`. For registry keys the flat template-specific keys below are also passed to the builder. |
 | `iterators` | `list[DimensionIterator] \| None` | Optional dimension iterators for multi-figure expansion (a single iterator is also accepted). **Unsupported with `SpecRecipe` keys** (`piper` / `stiff`). |
 | `facet` | `Facet \| None` | Optional facet spec; splits the data into panels within a single figure (renderer-side). One figure per iterator combination, each containing the full facet panel grid. Defaults to `FacetNull()`. **Unsupported with `SpecRecipe` keys.** |
@@ -133,7 +133,7 @@ def build_template_specs(
 | --- | --- | --- |
 | `data` | `pd.DataFrame \| DataProvider \| np.ndarray` | Same coercion as `render_template`: a `DataProvider` passes through, a `pd.DataFrame` is wrapped in `DataFrameProvider`, and an ndarray becomes a frame with string positional columns (`"0"`, `"1"`, …). |
 | `template` | `str \| FigureTemplate` | A registry key resolved via `get_template`, or a `FigureTemplate` / duck-typed recipe adapted via `recipe_from`. |
-| `mapping` | `dict[str, Any] \| None` | Per-layer mapping override. Native builders that consume their own mapping skip the generic override pass. |
+| `mapping` | `dict[str, Any] \| None` | Per-layer mapping override. Declared canonical keys bind globally when unique; `layer.key` qualified keys and proxies bind to their owning layer. Native builders that consume their own mapping skip the generic override pass. |
 | `settings` | `dict[str, Any] \| None` | User settings merged over the recipe defaults; also passed to key builders as flat template-specific knobs. |
 | `iterators` | `list[DimensionIterator] \| None` | Optional multi-figure expansion. A single iterator is accepted. |
 | `facet` | `Facet \| None` | Stamped on each spec for renderer-side panel expansion. |
@@ -212,7 +212,7 @@ catalog = describe_templates()["templates"]
 ```
 
 Each envelope carries `schema`, `schema_version`, and `engine_version`; the
-template-description schema version is currently **2**. A
+template-description schema version is currently **3**. A
 descriptor carries:
 
 - `key`, `name`, `recipe`, `summary`, `source`, `complete`, and `notes`
@@ -221,11 +221,12 @@ descriptor carries:
 - `settings.fields` (reserved extension point)
 - `capabilities.iterators` and `capabilities.facet`
 
-Mapping fields declare `key`, `label`, `required`, `default`, `binding`,
-`cardinality`, `accepted_types`, `candidates`, `description`, `layer`, and
-`proxies`. `required=True` means a usable binding is needed; `default` or an
-auto-detected `candidate` may satisfy it. `data.requirements` describes provider
-columns and shapes that are distinct from user mapping keys.
+Mapping fields declare `key`, `qualified_key`, `label`, `required`, `default`,
+`binding`, `cardinality`, `accepted_types`, `candidates`, `description`, `layer`,
+and `proxies`. `qualified_key` is `layer.key` when `layer` is set and the
+canonical `key` otherwise. `required=True` means a usable binding is needed;
+`default` or an auto-detected `candidate` may satisfy it. `data.requirements`
+describes provider columns and shapes that are distinct from user mapping keys.
 
 `proxies` are template-scoped aliases for a canonical `key`. `pie` and `radar`
 declare `theta` for `x` and `r` for `y`, so both of these calls produce the same
@@ -238,10 +239,18 @@ build_template_specs(df, "pie", mapping={"theta": "cat", "r": "val"})
 build_template_specs(df, "pie", mapping={"x": "cat", "y": "val"})
 ```
 
-Aliases are normalized to canonical keys before the builder is called, so
-`mapping_consumed=True` builders work too. Supplying both an alias and its
-canonical key, or two aliases for one key, raises `ValueError`. Proxies come
-only from declared metadata; a `CoordPolar` coord never implies one.
+A qualified key selects one field when several layers reuse the same canonical
+name: `mapping={"cation.x": "ca", "anion.x": "cl"}` binds each triangle
+independently. A field without a `layer` has `qualified_key == key`.
+
+Aliases are normalized to their owning field before the builder is called, so
+`mapping_consumed=True` builders work too. When the same canonical key is
+declared on more than one layer, supply the field's `qualified_key`
+(`layer.key`) or one of its proxies; the bare canonical key raises `ValueError`
+listing the available qualified keys and proxies. Supplying both an alias or
+qualified key and the canonical key, or two bindings for the same field, raises
+`ValueError`. Proxies and qualified keys come only from declared metadata; a
+`CoordPolar` coord never implies one.
 
 Seeded builders return `source="declared"` and `complete=True` without calling
 the builder, reading data, or rendering. Third-party builders without metadata

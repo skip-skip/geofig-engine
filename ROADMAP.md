@@ -689,6 +689,8 @@ template, and build the unified recipe model. Target: next MINOR release
 WP: `23_wp1_canonical_z_and_triaxis_stat` (complete),
 `23_wp2_triaxis_coord_and_renderer` (complete; generic `CoordTriaxis`, settings-
 driven `_draw_triaxis_frame`, and a seeded `triaxis` key with `a`/`b`/`c`
-proxies).
+proxies), `23_wp3_layer_scoped_mapping_metadata` (complete; schema v3 with
+`qualified_key`, duplicate canonical keys across layers, and layer-aware
+qualified/proxy binding).
 
 ---

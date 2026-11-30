@@ -20,7 +20,7 @@ from enum import Enum
 from typing import Any, Callable, Mapping
 
 TEMPLATE_DESCRIPTION_SCHEMA = "geofig-engine/template-description"
-TEMPLATE_DESCRIPTION_SCHEMA_VERSION = 2
+TEMPLATE_DESCRIPTION_SCHEMA_VERSION = 3
 
 _MAPPING_BINDINGS = frozenset({
     "column",
@@ -114,18 +114,66 @@ def _validate_proxies(value: Any) -> tuple[str, ...]:
 
 
 def _validate_mapping_field_collisions(fields: tuple[MappingField, ...]) -> None:
-    seen: dict[str, str] = {}
+    pairs: dict[tuple[str | None, str], MappingField] = {}
     for field in fields:
-        entries = [(field.key, "canonical key")]
-        entries.extend((proxy, "proxy") for proxy in field.proxies)
-        for name, kind in entries:
-            owner = seen.get(name)
+        pair = (field.layer, field.key)
+        if pair in pairs:
+            raise ValueError(
+                f"mapping field {field.key!r} on layer {field.layer!r} is "
+                "declared more than once; (layer, key) pairs must be unique "
+                "across a template"
+            )
+        pairs[pair] = field
+
+    qualified: dict[str, MappingField] = {}
+    for field in fields:
+        owner = qualified.get(field.qualified_key)
+        if owner is not None:
+            raise ValueError(
+                f"mapping qualified key {field.qualified_key!r} collides with "
+                f"field {owner.key!r} on layer {owner.layer!r}; qualified keys "
+                "must be unique across a template"
+            )
+        qualified[field.qualified_key] = field
+
+    canonical: dict[str, list[MappingField]] = {}
+    for field in fields:
+        canonical.setdefault(field.key, []).append(field)
+
+    for field in fields:
+        owner = qualified.get(field.key)
+        if owner is not None and owner is not field:
+            raise ValueError(
+                f"mapping canonical key {field.key!r} collides with qualified "
+                f"key {field.key!r} on field {owner.key!r} (layer "
+                f"{owner.layer!r}); mapping keys must not be ambiguous"
+            )
+
+    proxies: dict[str, MappingField] = {}
+    for field in fields:
+        for proxy in field.proxies:
+            owner = proxies.get(proxy)
             if owner is not None:
                 raise ValueError(
-                    f"mapping {kind} {name!r} collides with {owner}; "
-                    "mapping keys and proxies must be unique across a template"
+                    f"mapping proxy {proxy!r} collides with proxy on field "
+                    f"{owner.key!r}; mapping keys and proxies must be unique "
+                    "across a template"
                 )
-            seen[name] = f"{kind} {name!r} on field {field.key!r}"
+            if proxy in canonical:
+                owner_field = canonical[proxy][0]
+                raise ValueError(
+                    f"mapping proxy {proxy!r} collides with canonical key "
+                    f"{proxy!r} on field {owner_field.key!r}; mapping keys and "
+                    "proxies must be unique across a template"
+                )
+            if proxy in qualified:
+                owner_field = qualified[proxy]
+                raise ValueError(
+                    f"mapping proxy {proxy!r} collides with qualified key "
+                    f"{proxy!r} on field {owner_field.key!r}; mapping keys and "
+                    "proxies must be unique across a template"
+                )
+            proxies[proxy] = field
 
 
 @dataclass(frozen=True)
@@ -173,9 +221,15 @@ class MappingField:
         if self.layer is not None:
             _validate_string(self.layer, "mapping field layer")
 
+    @property
+    def qualified_key(self) -> str:
+        """Layer-qualified binding key (``layer.key``), or the canonical key."""
+        return f"{self.layer}.{self.key}" if self.layer else self.key
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "key": self.key,
+            "qualified_key": self.qualified_key,
             "label": self.label,
             "required": self.required,
             "default": self.default,
@@ -598,6 +652,11 @@ def _validate_descriptor(descriptor: Any, seam: str) -> None:
             isinstance(proxy, str) and proxy for proxy in proxies
         ):
             raise ValueError(f"{seam}.mapping.fields[{index}].proxies must be a list of strings")
+        qualified_key = item.get("qualified_key")
+        if not isinstance(qualified_key, str) or not qualified_key:
+            raise ValueError(
+                f"{seam}.mapping.fields[{index}].qualified_key must be a non-empty string"
+            )
     if not isinstance(descriptor["data"].get("requirements"), list):
         raise ValueError(f"{seam}.data.requirements must be a list")
     if not isinstance(descriptor["settings"].get("fields"), list):

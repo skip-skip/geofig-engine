@@ -42,6 +42,15 @@ than the next MAJOR** (>= 1.0.0).
   canonical `x` / `y` / `z` mapping fields and `a` / `b` / `c` proxies.
   `coord_to_dict` emits `type="triaxis"`; `coord_from_dict` accepts both
   `triaxis` and legacy `ternary`.
+- **Layer-scoped mapping metadata** (Phase 23): template-description schema is
+  now version 3. Every mapping field publishes `qualified_key` (`layer.key`, or
+  the canonical key when no layer is declared), canonical keys may repeat across
+  layers, and `render_template(mapping=...)` accepts qualified keys and proxies
+  for disambiguation. Duplicate `(layer, key)` pairs, qualified-key collisions,
+  and proxy collisions raise `ValueError` at declaration time; an ambiguous
+  canonical key raises a `ValueError` naming the available qualified keys and
+  proxies. Existing single-layer templates keep accepting their canonical keys
+  unchanged.
 
 ### Removed
 

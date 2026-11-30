@@ -27,7 +27,7 @@ from geofig_engine import (
     render_template,
 )
 from geofig_engine.core.coord import CoordPolar, CoordTriaxis
-from geofig_engine.core.geom import GeomPoint
+from geofig_engine.core.geom import Geom, GeomPoint
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.core.stat import StatIdentity, StatTriaxisFractions
@@ -209,7 +209,7 @@ class TestPipelineBuilders:
         # Mapping overrides merge per channel key, so a channel is only ever
         # missing when the recipe itself omits it. Pin the informative
         # spec-build error on such a recipe.
-        from geofig_engine.core.geom import GeomPoint
+        from geofig_engine.core.geom import Geom, GeomPoint
         from geofig_engine.core.layer import Layer
         from geofig_engine.templates.base import FigureTemplate
 
@@ -673,3 +673,124 @@ class TestTriaxisTemplate:
         for label in ("x", "y", "z"):
             assert label in texts
         assert any(text in ("20", "40", "60", "80") for text in texts)
+
+
+class TestLayerScopedMappingBinding:
+    @staticmethod
+    def _register_scoped_template():
+        @template_metadata(
+            name="scoped_points",
+            mapping_fields=[
+                mapping_field(
+                    "x", required=True, default="x", proxies=("left_x",), layer="left"
+                ),
+                mapping_field("y", required=True, default="y", layer="left"),
+                mapping_field(
+                    "x", required=True, default="x", proxies=("right_x",), layer="right"
+                ),
+                mapping_field("y", required=True, default="y", layer="right"),
+            ],
+        )
+        def builder(mapping=None, settings=None, **_):
+            return TemplateRecipe(
+                name="scoped_points",
+                layers=[
+                    Layer(
+                        geom=Geom(name="left", required_channels=("x", "y")),
+                        stat=StatIdentity(),
+                        mapping={"x": "x", "y": "y"},
+                    ),
+                    Layer(
+                        geom=Geom(name="right", required_channels=("x", "y")),
+                        stat=StatIdentity(),
+                        mapping={"x": "x", "y": "y"},
+                    ),
+                ],
+            )
+
+        register_template("scoped_points", builder)
+
+    @staticmethod
+    def _frame():
+        return pd.DataFrame(
+            {
+                "ax": [1.0, 2.0],
+                "ay": [3.0, 4.0],
+                "bx": [5.0, 6.0],
+                "by": [7.0, 8.0],
+            }
+        )
+
+    @staticmethod
+    def _visuals(spec):
+        return [
+            (list(layer.visual_mapping["x"]), list(layer.visual_mapping["y"]))
+            for layer in spec.layers
+        ]
+
+    @staticmethod
+    def _triaxis_snapshot(frame, mapping):
+        return json.dumps(
+            [
+                figure_spec_to_dict(spec)
+                for spec in build_template_specs(frame, "triaxis", mapping=mapping)
+            ],
+            sort_keys=True,
+            default=lambda value: value.tolist()
+            if hasattr(value, "tolist")
+            else str(value),
+        )
+
+    def test_unique_canonical_qualified_and_proxy_are_equivalent(self):
+        frame = make_triaxis_df()
+        canonical = self._triaxis_snapshot(frame, {"x": "x", "y": "y", "z": "z"})
+        qualified = self._triaxis_snapshot(
+            frame, {"point.x": "x", "point.y": "y", "point.z": "z"}
+        )
+        proxied = self._triaxis_snapshot(frame, {"a": "x", "b": "y", "c": "z"})
+        assert canonical == qualified == proxied
+
+    def test_duplicate_canonical_key_is_ambiguous(self):
+        self._register_scoped_template()
+        try:
+            with pytest.raises(ValueError, match="ambiguous mapping") as excinfo:
+                build_template_specs(
+                    self._frame(), "scoped_points", mapping={"x": "ax", "y": "ay"}
+                )
+        finally:
+            TEMPLATES.pop("scoped_points", None)
+        message = str(excinfo.value)
+        assert "left.x" in message and "right.x" in message
+        assert "left_x" in message and "right_x" in message
+
+    def test_qualified_keys_bind_to_their_own_layer(self):
+        self._register_scoped_template()
+        try:
+            qualified = build_template_specs(
+                self._frame(),
+                "scoped_points",
+                mapping={
+                    "left.x": "ax",
+                    "left.y": "ay",
+                    "right.x": "bx",
+                    "right.y": "by",
+                },
+            )[0]
+            proxied = build_template_specs(
+                self._frame(),
+                "scoped_points",
+                mapping={
+                    "left_x": "ax",
+                    "left.y": "ay",
+                    "right_x": "bx",
+                    "right.y": "by",
+                },
+            )[0]
+        finally:
+            TEMPLATES.pop("scoped_points", None)
+
+        assert self._visuals(qualified) == [
+            ([1.0, 2.0], [3.0, 4.0]),
+            ([5.0, 6.0], [7.0, 8.0]),
+        ]
+        assert self._visuals(proxied) == self._visuals(qualified)

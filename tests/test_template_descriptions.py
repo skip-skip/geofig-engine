@@ -106,8 +106,8 @@ class TestEnvelope:
         assert payload["engine_version"] == ENGINE_VERSION
         assert payload["template"]["key"] == "bivariate"
 
-    def test_schema_version_is_two(self):
-        assert TEMPLATE_DESCRIPTION_SCHEMA_VERSION == 2
+    def test_schema_version_is_three(self):
+        assert TEMPLATE_DESCRIPTION_SCHEMA_VERSION == 3
 
     def test_validator_rejects_wrong_schema_version(self):
         payload = describe_template("bivariate")
@@ -189,6 +189,80 @@ class TestMappingProxies:
         descriptor = describe_template("polar_custom")["template"]
         assert descriptor["source"] == "inferred"
         assert all(not field["proxies"] for field in descriptor["mapping"]["fields"])
+
+
+class TestLayerScopedKeys:
+    def test_qualified_key_defaults_to_canonical(self):
+        field = mapping_field("x")
+        assert field.qualified_key == "x"
+        assert field.to_dict()["qualified_key"] == "x"
+
+    def test_qualified_key_uses_declared_layer(self):
+        field = mapping_field("x", layer="cation")
+        assert field.qualified_key == "cation.x"
+        payload = field.to_dict()
+        assert payload["qualified_key"] == "cation.x"
+        json.dumps(payload, allow_nan=False)
+
+    def test_every_seeded_field_emits_qualified_key(self):
+        for descriptor in describe_templates()["templates"]:
+            for item in descriptor["mapping"]["fields"]:
+                expected = (
+                    f"{item['layer']}.{item['key']}"
+                    if item["layer"]
+                    else item["key"]
+                )
+                assert item["qualified_key"] == expected
+        json.dumps(describe_templates(), allow_nan=False)
+
+    def test_duplicate_canonical_keys_are_valid_across_layers(self):
+        description = TemplateDescription(
+            name="scoped",
+            mapping_fields=[
+                mapping_field("x", layer="cation"),
+                mapping_field("x", layer="anion"),
+            ],
+        )
+        assert [field.qualified_key for field in description.mapping_fields] == [
+            "cation.x",
+            "anion.x",
+        ]
+
+    @pytest.mark.parametrize(
+        "fields, match",
+        [
+            (
+                [
+                    mapping_field("x", layer="cation"),
+                    mapping_field("x", layer="cation"),
+                ],
+                "must be unique",
+            ),
+            (
+                [
+                    mapping_field("cation.x"),
+                    mapping_field("x", layer="cation"),
+                ],
+                "qualified key",
+            ),
+            (
+                [
+                    mapping_field("x", layer="cation", proxies=("anion.x",)),
+                    mapping_field("x", layer="anion"),
+                ],
+                "qualified key",
+            ),
+        ],
+    )
+    def test_scoped_collisions_are_rejected_at_declaration(self, fields, match):
+        with pytest.raises(ValueError, match=match):
+            TemplateDescription(name="collision", mapping_fields=fields)
+
+    def test_descriptor_validator_requires_qualified_key(self):
+        payload = describe_template("pie")
+        payload["template"]["mapping"]["fields"][0].pop("qualified_key")
+        with pytest.raises(ValueError, match="qualified_key"):
+            validate_template_description(payload)
 
 
 class TestDeclaredContracts:

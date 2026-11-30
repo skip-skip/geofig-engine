@@ -432,8 +432,15 @@ def _wrap_data(data: pd.DataFrame | DataProvider | np.ndarray) -> DataProvider:
 def _apply_mapping_override(
     layers: list[Layer],
     mapping: dict[str, Any] | None,
+    scoped_mapping: dict[str, dict[str, Any]] | None = None,
 ) -> list[Layer]:
     """Merge a user ``mapping`` over each recipe layer's mapping (per-layer).
+
+    ``mapping`` holds canonical channels that apply to every layer already
+    bound to that source. ``scoped_mapping`` maps a declared layer name to
+    layer-specific channel overrides, used when the same canonical key is
+    declared on more than one layer. A layer is matched to its declared name
+    by ``layer.geom.name``.
 
     Only channels the layer already binds to a **data source** (a string
     reference) are remapped, so scalar-literal channels on annotation layers
@@ -441,12 +448,30 @@ def _apply_mapping_override(
     matching the legacy behaviour where the mapping is bound to the data
     layers only. Unmapped recipe channels are kept.
     """
-    if not mapping:
+    if not mapping and not scoped_mapping:
         return layers
+    scoped_mapping = scoped_mapping or {}
+    if scoped_mapping:
+        layer_names = {
+            getattr(getattr(layer, "geom", None), "name", None) for layer in layers
+        }
+        layer_names.discard(None)
+        missing = sorted(set(scoped_mapping) - layer_names)
+        if missing:
+            available = ", ".join(sorted(layer_names)) or "(none)"
+            raise ValueError(
+                "mapping refers to unknown layer(s) "
+                f"{', '.join(repr(name) for name in missing)}; available "
+                f"layers: {available}"
+            )
     overridden: list[Layer] = []
     for layer in layers:
         layer_mapping = dict(layer.mapping)
-        for channel, source in mapping.items():
+        for channel, source in (mapping or {}).items():
+            if isinstance(layer_mapping.get(channel), str):
+                layer_mapping[channel] = source
+        layer_name = getattr(getattr(layer, "geom", None), "name", None)
+        for channel, source in scoped_mapping.get(layer_name, {}).items():
             if isinstance(layer_mapping.get(channel), str):
                 layer_mapping[channel] = source
         overridden.append(replace(layer, mapping=layer_mapping))
@@ -471,37 +496,92 @@ def _declared_description(
     return declared
 
 
-def _proxy_targets(description: TemplateDescription | None) -> dict[str, str]:
-    """Derive ``proxy -> canonical key`` from declared mapping fields only."""
-    if description is None:
-        return {}
-    return {
-        proxy: field.key
-        for field in description.mapping_fields
-        for proxy in field.proxies
-    }
-
-
-def _normalize_mapping_proxies(
+def _resolve_mapping(
     mapping: dict[str, Any] | None,
-    proxy_targets: Mapping[str, str],
-) -> dict[str, Any] | None:
-    """Resolve declared proxy keys to canonical channels before recipe binding."""
-    if not mapping or not proxy_targets:
-        return mapping
-    normalized: dict[str, Any] = {}
-    bound_by: dict[str, str] = {}
+    description: TemplateDescription | None,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Resolve user keys to canonical and layer-scoped override maps.
+
+    Canonical keys bind globally when they are unique across the template.
+    Qualified keys (``layer.key``) and proxies select one declared field even
+    when its canonical key is reused by another layer. A canonical key that is
+    declared on more than one layer is ambiguous and must be qualified or
+    addressed with one of its proxies.
+    """
+    if not mapping:
+        return {}, {}
+    if description is None or not description.mapping_fields:
+        return dict(mapping), {}
+
+    by_qualified: dict[str, MappingField] = {}
+    by_canonical: dict[str, list[MappingField]] = {}
+    by_proxy: dict[str, MappingField] = {}
+    for field in description.mapping_fields:
+        by_qualified[field.qualified_key] = field
+        by_canonical.setdefault(field.key, []).append(field)
+        for proxy in field.proxies:
+            by_proxy[proxy] = field
+
+    resolved: dict[str, tuple[MappingField, str, Any]] = {}
+    global_mapping: dict[str, Any] = {}
     for key, source in mapping.items():
-        canonical = proxy_targets.get(key, key)
-        previous = bound_by.get(canonical)
+        field = by_proxy.get(key)
+        if field is None:
+            field = by_qualified.get(key)
+        if field is None and key in by_canonical:
+            candidates = by_canonical[key]
+            if len(candidates) > 1:
+                available = sorted(
+                    name
+                    for candidate in candidates
+                    for name in (candidate.qualified_key, *candidate.proxies)
+                )
+                raise ValueError(
+                    f"ambiguous mapping for canonical key {key!r}: it is "
+                    "declared on multiple layers; supply a qualified key or "
+                    f"proxy instead: {', '.join(available)}"
+                )
+            field = candidates[0]
+
+        if field is None:
+            global_mapping[key] = source
+            continue
+
+        previous = resolved.get(field.qualified_key)
         if previous is not None:
             raise ValueError(
-                f"ambiguous mapping for channel {canonical!r}: {previous!r} and "
-                f"{key!r} both target it; supply one key per channel"
+                f"ambiguous mapping for field {field.qualified_key!r}: "
+                f"{previous[1]!r} and {key!r} both target it; supply one key "
+                "per field"
             )
-        bound_by[canonical] = key
-        normalized[canonical] = source
-    return normalized
+        resolved[field.qualified_key] = (field, key, source)
+
+    scoped_mapping: dict[str, dict[str, Any]] = {}
+    for field, _, source in resolved.values():
+        if len(by_canonical[field.key]) == 1:
+            global_mapping[field.key] = source
+            continue
+        if field.layer is None:
+            raise ValueError(
+                f"mapping field {field.key!r} is declared more than once but "
+                "has no layer to disambiguate it"
+            )
+        scoped_mapping.setdefault(field.layer, {})[field.key] = source
+    return global_mapping, scoped_mapping
+
+
+def _flat_mapping(
+    global_mapping: dict[str, Any],
+    scoped_mapping: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Flatten global and layer-scoped bindings for builder/spec recipes."""
+    if not global_mapping and not scoped_mapping:
+        return None
+    flat = dict(global_mapping)
+    for layer, channels in scoped_mapping.items():
+        for key, source in channels.items():
+            flat[f"{layer}.{key}"] = source
+    return flat
 
 
 def build_template_specs(
@@ -523,8 +603,9 @@ def build_template_specs(
             called with ``mapping``/``settings``, or a ``FigureTemplate`` /
             duck-typed recipe adapted via ``recipe_from``.
         mapping: Per-layer mapping override, merged over the recipe layers for
-            templates that do not consume it themselves. Declared proxy keys are
-            normalized to canonical channels before the builder is called.
+            templates that do not consume it themselves. Declared canonical
+            keys, layer-qualified keys, and proxies are resolved before the
+            builder is called.
         settings: User settings merged on top of the recipe defaults (and
             passed to key builders as flat template-specific knobs).
         iterators: Optional dimension iterators for multi-figure expansion.
@@ -547,15 +628,17 @@ def build_template_specs(
     provider = _wrap_data(data)
 
     # 2. Resolve template → recipe (registry key or FigureTemplate/recipe).
-    #    Declared proxy keys are normalized before a key builder sees them so
-    #    mapping_consumed builders bind canonical channels themselves.
+    #    Declared canonical, qualified, and proxy keys are resolved before a
+    #    key builder sees them so mapping_consumed builders bind canonical
+    #    channels themselves.
     effective_mapping = mapping
+    global_mapping: dict[str, Any] | None = mapping
+    scoped_mapping: dict[str, dict[str, Any]] = {}
     if isinstance(template, str):
         builder = get_template(template)
         declared = _declared_description(template, builder)
-        effective_mapping = _normalize_mapping_proxies(
-            mapping, _proxy_targets(declared)
-        )
+        global_mapping, scoped_mapping = _resolve_mapping(mapping, declared)
+        effective_mapping = _flat_mapping(global_mapping, scoped_mapping)
         recipe = recipe_from(builder(mapping=effective_mapping, settings=settings))
     else:
         recipe = recipe_from(template)
@@ -581,8 +664,8 @@ def build_template_specs(
         frame = frame_pairs[0][0]
         specs = list(recipe.build_specs(frame, effective_mapping, merged_settings, final_coord))
     else:
-        recipe_mapping = None if _mapping_consumed(recipe) else effective_mapping
-        layers = _apply_mapping_override(recipe.layers, recipe_mapping)
+        recipe_mapping = None if _mapping_consumed(recipe) else global_mapping
+        layers = _apply_mapping_override(recipe.layers, recipe_mapping, scoped_mapping)
         if isinstance(iterators, DimensionIterator):
             iterators = [iterators]
 
@@ -628,8 +711,9 @@ def render_template(
             called with ``mapping``/``settings``, or a ``FigureTemplate`` /
             duck-typed recipe adapted via ``recipe_from``.
         mapping: Per-layer mapping override, merged over the recipe layers for
-            templates that do not consume it themselves. Declared proxy keys are
-            normalized to canonical channels before the builder is called.
+            templates that do not consume it themselves. Declared canonical
+            keys, layer-qualified keys, and proxies are resolved before the
+            builder is called.
         settings: User settings merged on top of the recipe defaults (and
             passed to key builders as flat template-specific knobs).
         iterators: Optional dimension iterators for multi-figure expansion.

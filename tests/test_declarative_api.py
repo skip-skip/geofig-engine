@@ -195,6 +195,35 @@ class TestOverrides:
         assert np.allclose(sorted(offsets[:, 0]), [1.0, 2.0, 3.0, 4.0])
         assert np.allclose(sorted(offsets[:, 1]), [2.0, 3.0, 5.0, 7.0])
 
+    def test_direct_recipe_mapping_stays_canonical_only(self):
+        recipe = TemplateRecipe(
+            name="direct_scoped",
+            layers=[point_layer({"x": "x", "y": "y"})],
+        )
+        specs = build_template_specs(
+            make_df(),
+            recipe,
+            mapping={"point.x": "y", "point.y": "x"},
+        )
+        assert list(specs[0].layers[0].visual_mapping["x"]) == list(make_df()["x"])
+        assert list(specs[0].layers[0].visual_mapping["y"]) == list(make_df()["y"])
+
+    def test_builder_without_metadata_mapping_stays_canonical_only(self):
+        register_template(
+            "plain_scoped",
+            lambda **_: TemplateRecipe(
+                name="plain_scoped",
+                layers=[point_layer({"x": "x", "y": "y"})],
+            ),
+        )
+        specs = build_template_specs(
+            make_df(),
+            "plain_scoped",
+            mapping={"point.x": "y", "point.y": "x"},
+        )
+        assert list(specs[0].layers[0].visual_mapping["x"]) == list(make_df()["x"])
+        assert list(specs[0].layers[0].visual_mapping["y"]) == list(make_df()["y"])
+
     def test_coord_overrides_recipe(self):
         figures = render_template(
             data=make_df(),
