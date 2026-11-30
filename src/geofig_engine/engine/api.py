@@ -94,7 +94,8 @@ class TemplateRecipe:
     ``mapping_consumed`` marks builders that already bound the user mapping
     into their layers/stats, so the generic override pass is skipped for them.
     Plan hooks (``derived`` / ``children`` / ``settings_from_data``) are
-    optional and unused by the seeded templates. Missing *required channels*
+    optional; the seeded ``piper`` recipe uses ``derived`` and ``children``.
+    Missing *required channels*
     are **not** validated here — that check happens lazily at spec-build time
     (see ``15_wp3`` / ``15_wp4``).
     """
@@ -716,13 +717,12 @@ def build_template_specs(
     if iterators and not capabilities.get("iterators", True):
         raise ValueError(
             f"Unsupported combination: 'iterators' are not supported for "
-            f"template '{template_key or recipe.name}' in v0.4.0 "
-            "(declared capability)"
+            f"template '{template_key or recipe.name}' (declared capability)"
         )
     if facet is not None and not capabilities.get("facet", True):
         raise ValueError(
             f"Unsupported combination: 'facet' is not supported for template "
-            f"'{template_key or recipe.name}' in v0.4.0 (declared capability)"
+            f"'{template_key or recipe.name}' (declared capability)"
         )
 
     # 4. Merge user overrides with recipe defaults. Native builders already

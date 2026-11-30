@@ -3,7 +3,8 @@ Phase 15 wp6 / 18.4 wp1-wp3: registry-templated rendering through ``render_templ
 
 Covers the pipeline builders plus the ten legacy keys. The eight
 ``FigureTemplate`` factories resolve to native ``*_builder`` functions;
-``piper``/``stiff`` resolve to first-class ``SpecRecipe`` builders.
+``piper`` resolves to a unified ``TemplateRecipe`` (Phase 23 WP5) and ``stiff``
+still returns a first-class ``SpecRecipe`` builder until WP6.
 """
 
 import hashlib
@@ -116,7 +117,20 @@ LEGACY_RENDER_CASES = [
     ("nagph_nag", {"x": "x", "y": "y"}),
 ]
 
-SPEC_RECIPE_KEYS = ["piper", "stiff"]
+SPEC_RECIPE_KEYS = ["stiff"]
+
+#: Seeded keys whose builders return the deprecated ``SpecRecipe`` wrapper.
+SPEC_RECIPE_BUILDERS = {
+    "stiff": stiff_builder,
+}
+
+#: Seeded keys whose builders return a unified ``TemplateRecipe`` (WP5+).
+TEMPLATE_RECIPE_BUILDERS = {
+    "piper": piper_builder,
+}
+
+#: Seeded keys that reject iterators/facets via declared capabilities.
+CAPABILITY_KEYS = ["piper", "stiff"]
 
 NATIVE_BUILDERS = {
     "histogram": histogram_builder,
@@ -127,11 +141,6 @@ NATIVE_BUILDERS = {
     "npr_nnp": npr_nnp_builder,
     "anp_agp": anp_agp_builder,
     "nagph_nag": nagph_nag_builder,
-}
-
-SPEC_RECIPE_BUILDERS = {
-    "piper": piper_builder,
-    "stiff": stiff_builder,
 }
 
 NATIVE_FACTORIES = {
@@ -145,7 +154,11 @@ NATIVE_FACTORIES = {
     "nagph_nag": nagph_nag,
 }
 
-ALL_SEEDED_BUILDERS = {**NATIVE_BUILDERS, **SPEC_RECIPE_BUILDERS}
+ALL_SEEDED_BUILDERS = {
+    **NATIVE_BUILDERS,
+    **SPEC_RECIPE_BUILDERS,
+    **TEMPLATE_RECIPE_BUILDERS,
+}
 
 ALL_RENDER_CASES = [
     (key, make_df, mapping) for key, mapping in LEGACY_RENDER_CASES
@@ -280,6 +293,10 @@ class TestLegacyRegistryKeys:
     def test_spec_recipe_keys_seed_native_builders(self, key, builder):
         assert get_template(key) is builder
 
+    @pytest.mark.parametrize("key,builder", TEMPLATE_RECIPE_BUILDERS.items())
+    def test_template_recipe_keys_seed_native_builders(self, key, builder):
+        assert get_template(key) is builder
+
     @pytest.mark.parametrize("key", SPEC_RECIPE_KEYS)
     def test_spec_recipe_key_returns_spec_recipe(self, key):
         recipe = get_template(key)()
@@ -288,6 +305,14 @@ class TestLegacyRegistryKeys:
         assert isinstance(normalized, TemplateRecipe)
         assert normalized.name == recipe.name
         assert normalized._plan is not None
+
+    @pytest.mark.parametrize("key", list(TEMPLATE_RECIPE_BUILDERS))
+    def test_template_recipe_key_returns_template_recipe(self, key):
+        recipe = get_template(key)()
+        assert isinstance(recipe, TemplateRecipe)
+        assert not isinstance(recipe, SpecRecipe)
+        assert recipe.name == key
+        assert recipe.children
 
     def test_recipe_from_error_mentions_spec_recipe(self):
         with pytest.raises(TypeError, match="SpecRecipe"):
@@ -329,9 +354,7 @@ class TestLegacyRegistryKeys:
 
     def test_piper_key_renders_linked_spec(self):
         recipe = get_template("piper")()
-        specs = recipe.build_specs(
-            make_piper_df(), None, recipe.default_settings, None
-        )
+        specs = build_template_specs(make_piper_df(), recipe)
         assert len(specs) == 1
         assert len(specs[0].children) == 3
 
@@ -364,16 +387,16 @@ class TestLegacyRegistryKeys:
         assert figures[0]._suptitle.get_text() == "Stiff T"
         assert figures[0].get_size_inches().tolist() == [7.0, 5.0]
 
-    @pytest.mark.parametrize("key", SPEC_RECIPE_KEYS)
-    def test_spec_recipes_reject_iterators(self, key):
+    @pytest.mark.parametrize("key", CAPABILITY_KEYS)
+    def test_capability_keys_reject_iterators(self, key):
         from geofig_engine.core.iterator import DimensionIterator
 
         iterator = DimensionIterator(channel="group", dimensions=["group"])
         with pytest.raises(ValueError, match="Unsupported combination"):
             render_template(data=make_df(), template=key, iterators=[iterator])
 
-    @pytest.mark.parametrize("key", SPEC_RECIPE_KEYS)
-    def test_spec_recipes_reject_facets(self, key):
+    @pytest.mark.parametrize("key", CAPABILITY_KEYS)
+    def test_capability_keys_reject_facets(self, key):
         from geofig_engine.core.facet import Facet
 
         facet = Facet(name="group", by=("group",))

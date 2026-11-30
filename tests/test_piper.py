@@ -1,4 +1,4 @@
-"""Tests for Piper diagram — declarative linked-axes spec (Phase 14.51)."""
+"""Tests for Piper diagram — declarative triaxis child plans (Phase 23 WP5)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ from collections import Counter
 import matplotlib
 matplotlib.use("Agg")
 
-from geofig_engine import get_template, render_template
-from geofig_engine.core.coord import CoordCartesian, TernaryCoord
+from geofig_engine import build_template_specs, get_template, render_template
+from geofig_engine.core.coord import CoordCartesian, CoordTriaxis, TernaryCoord
 from geofig_engine.core.geom import GeomPoint
-from geofig_engine.engine.api import SpecRecipe
+from geofig_engine.engine.api import SpecRecipe, TemplateRecipe
 from geofig_engine.templates import build_piper_specs, piper_builder
 from geofig_engine.serialize import coord_to_dict, coord_from_dict
 
@@ -50,14 +50,16 @@ class TestBuildPiperSpecs:
         spec = specs[0]
         # Children are unnamed FigureSpecs; check coords
         coords = [type(c.coord).__name__ for c in spec.children]
-        assert coords == ["TernaryCoord", "TernaryCoord", "CoordCartesian"]
+        assert coords == ["CoordTriaxis", "CoordTriaxis", "CoordCartesian"]
 
-    def test_left_child_has_ternary_coord_and_transform(self):
+    def test_left_child_has_triaxis_coord_and_transform(self):
         specs = build_piper_specs(_DATA)
         left = specs[0].children[0]
-        assert isinstance(left.coord, TernaryCoord)
+        assert isinstance(left.coord, CoordTriaxis)
+        assert not isinstance(left.coord, TernaryCoord)
         assert left.coord.handedness == "left"
-        assert left.coord.channels == ("Ca", "Mg", "Na+K")
+        assert left.coord.channels == ("x", "y", "z")
+        assert left.coord.labels == (r"$Ca^{++}$", r"$Mg^{++}$", r"$(Na+K)^{+}$")
         assert left.transform.ops == (("scale", (0.5, 0.5)),)
 
 
@@ -83,12 +85,18 @@ class TestBuildPiperSpecsStyle:
             assert "fontsize" not in child.settings
             assert "size" not in child.layers[0].visual_mapping
 
-    def test_right_child_has_ternary_coord_and_transform(self):
+    def test_right_child_has_triaxis_coord_and_transform(self):
         specs = build_piper_specs(_DATA)
         right = specs[0].children[1]
-        assert isinstance(right.coord, TernaryCoord)
+        assert isinstance(right.coord, CoordTriaxis)
+        assert not isinstance(right.coord, TernaryCoord)
         assert right.coord.handedness == "right"
-        assert right.coord.channels == ("Cl", "SO4", "HCO3")
+        assert right.coord.channels == ("x", "y", "z")
+        assert right.coord.labels == (
+            r"$Cl^{-}$",
+            r"$SO_4^{--}$",
+            r"$HCO_3^{-} + CO_3^{--}$",
+        )
         assert right.transform.ops == (
             ("scale", (-0.5, 0.5)),
             ("translate", (1.2, 0.0)),
@@ -110,11 +118,11 @@ class TestBuildPiperSpecsStyle:
             assert len(child.layers) == 1
             assert isinstance(child.layers[0].geom, GeomPoint)
 
-    def test_left_child_has_ion_channels(self):
+    def test_left_child_has_triaxis_channels(self):
         specs = build_piper_specs(_DATA)
         left = specs[0].children[0]
         vm = left.layers[0].visual_mapping
-        for ch in ("Ca", "Mg", "Na+K"):
+        for ch in ("x", "y", "z"):
             assert ch in vm
 
     def test_diamond_child_has_xy(self):
@@ -314,12 +322,18 @@ class TestPiperChargeLabels:
         assert r"$Ca^{++}$ + $Mg^{++}$" in texts
 
     def test_data_columns_unchanged_by_label_overrides(self):
-        """Labels are display-only; data still keyed by channel names."""
+        """Labels are display-only; data still flows through canonical channels."""
         specs = build_piper_specs(_DATA)
         left = specs[0].children[0]
         right = specs[0].children[1]
-        assert left.coord.channels == ("Ca", "Mg", "Na+K")
-        assert right.coord.channels == ("Cl", "SO4", "HCO3")
+        assert left.coord.channels == ("x", "y", "z")
+        assert right.coord.channels == ("x", "y", "z")
+        assert left.coord.labels == (r"$Ca^{++}$", r"$Mg^{++}$", r"$(Na+K)^{+}$")
+        assert right.coord.labels == (
+            r"$Cl^{-}$",
+            r"$SO_4^{--}$",
+            r"$HCO_3^{-} + CO_3^{--}$",
+        )
 
     def test_custom_label_override(self):
         specs = build_piper_specs(
@@ -519,19 +533,29 @@ class TestPiperParity:
 
 
 # ---------------------------------------------------------------------------
-# Registry spec recipe (18.4 wp2)
+# Registry template recipe (Phase 23 WP5)
 # ---------------------------------------------------------------------------
 
 
 class TestPiperRegistryRecipe:
-    def test_builder_returns_spec_recipe(self):
+    def test_builder_returns_template_recipe(self):
         recipe = piper_builder()
-        assert isinstance(recipe, SpecRecipe)
+        assert isinstance(recipe, TemplateRecipe)
+        assert not isinstance(recipe, SpecRecipe)
         assert recipe.name == "piper"
 
-    def test_build_specs_matches_build_piper_specs(self):
+    def test_builder_returns_three_child_plans(self):
         recipe = piper_builder()
-        specs = recipe.build_specs(_DATA, None, recipe.default_settings, None)
+        assert [child.name for child in recipe.children] == [
+            "cation",
+            "anion",
+            "diamond",
+        ]
+        assert len(recipe.derived) == 1
+        assert recipe.derived[0].name == "ion_fractions"
+
+    def test_build_specs_matches_build_piper_specs(self):
+        specs = build_template_specs(_DATA, "piper")
         expected = build_piper_specs(_DATA)
 
         assert len(specs) == len(expected) == 1
@@ -540,12 +564,13 @@ class TestPiperRegistryRecipe:
         for child, want in zip(specs[0].children, expected[0].children):
             assert child.coord == want.coord
             assert child.transform.ops == want.transform.ops
+            assert child.settings == want.settings
 
     def test_settings_override_title_and_point_size(self):
         recipe = get_template("piper")(
             settings={"title": "Registry Piper", "point_size": 11}
         )
-        specs = recipe.build_specs(_DATA, None, recipe.default_settings, None)
+        specs = build_template_specs(_DATA, recipe)
         assert specs[0].settings["title"] == "Registry Piper"
         for child in specs[0].children:
             assert child.layers[0].visual_mapping["size"] == 11
@@ -572,14 +597,14 @@ class TestPiperRegistryRecipe:
             payloads.append(buffer.getvalue())
         assert payloads[0] == payloads[1]
 
-    def test_spec_recipe_rejects_iterators(self):
+    def test_template_recipe_rejects_iterators(self):
         from geofig_engine.core.iterator import DimensionIterator
 
         iterator = DimensionIterator(channel="Ca", dimensions=["Ca"])
         with pytest.raises(ValueError, match="Unsupported combination"):
             render_template(data=_DATA, template="piper", iterators=[iterator])
 
-    def test_spec_recipe_rejects_facets(self):
+    def test_template_recipe_rejects_facets(self):
         from geofig_engine.core.facet import Facet
 
         facet = Facet(name="ion", by=("Ca",))

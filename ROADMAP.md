@@ -694,6 +694,9 @@ proxies), `23_wp3_layer_scoped_mapping_metadata` (complete; schema v3 with
 qualified/proxy binding), `23_wp4_unified_recipe_model` (complete; `Recipe is
 TemplateRecipe`, one `build_recipe_specs(recipe, BuildContext)` path, plan value
 objects, and a call-time-warning `SpecRecipe` wrapper removed no earlier than
-1.0.0).
+1.0.0), `23_wp5_piper_triaxis_migration` (complete; `piper_builder()` returns a
+unified `TemplateRecipe` with `StatTriaxisFractions` + `CoordTriaxis` triangle
+children and a `StatIonFractions` diamond child, identical rendered output and
+`build_piper_specs()` compatibility wrapper).
 
 ---

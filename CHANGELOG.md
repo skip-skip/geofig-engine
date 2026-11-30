@@ -64,8 +64,21 @@ than the next MAJOR** (>= 1.0.0).
   `facet` errors now come from `TemplateDescription.capabilities` rather than
   `isinstance(recipe, SpecRecipe)`. `SpecRecipe` remains as a call-time
   `DeprecationWarning` compatibility wrapper (removed no earlier than 1.0.0);
-  `piper` / `stiff` keep returning it until WP5 / WP6. Seeded template behavior
-  is unchanged.
+  `stiff` keeps returning it until WP6. Seeded template behavior is unchanged.
+- **Piper migrated to generic triaxis child plans** (Phase 23 WP5):
+  `piper_builder()` now returns a unified `TemplateRecipe` instead of the
+  deprecated `SpecRecipe` wrapper. The two triangle children are ordinary
+  `StatTriaxisFractions` + `CoordTriaxis` layers (left-handed cation,
+  right-handed anion) and the diamond child consumes `StatIonFractions`'
+  `dia_anion_pct` / `dia_cation_pct` outputs through a `CoordCartesian` child,
+  all placed by the existing `LinkTransform` chains. Parent/child settings,
+  zorders, secondary axes, mapping passthrough, and rendered PNG output for
+  default and label/font variants are unchanged; `build_piper_specs()` remains
+  as a compatibility wrapper over the unified build path. `describe_template`
+  reports `recipe="template"`, and child plans no longer inherit parent-only
+  settings. `piper` continues to reject `iterators` / `facet` from declared
+  capabilities, and capability errors no longer mention `SpecRecipe` or
+  v0.4.0.
 
 ### Removed
 

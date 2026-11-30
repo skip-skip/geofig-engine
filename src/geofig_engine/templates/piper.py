@@ -1,10 +1,11 @@
 """
-Piper diagram template — declarative linked-axes spec (Phase 14.5 WP5).
+Piper diagram template — declarative triaxis child plans (Phase 14.5; Phase 23 WP5).
 
-Replaces the legacy renderer-hardcoded GridSpec + template-side math with a
-pure declarative FigureSpec: one main CoordCartesian axis (diamond, world
-space) plus two child FigureSpecs (cation/anion triangles, TernaryCoord +
-LinkTransform).
+A single parent :class:`~geofig_engine.core.spec.FigureSpec` (diamond, world
+space) carries three linked child specs: two ternary triangles and the diamond.
+The triangles are ordinary ``StatTriaxisFractions`` + ``CoordTriaxis`` layers;
+the diamond consumes ``StatIonFractions``' derived percentage columns through a
+``CoordCartesian`` child. Placement stays in ``LinkTransform``.
 
 Inputs must arrive as meq/L — no unit conversion in FigEngine.
 """
@@ -14,15 +15,16 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-import pandas as pd
-
-from geofig_engine.core.coord import Coord, CoordCartesian, TernaryCoord
+from geofig_engine.core.coord import CoordCartesian, CoordTriaxis
 from geofig_engine.core.geom import GeomPoint
-from geofig_engine.core.layer import LayerSpec
+from geofig_engine.core.layer import Layer
 from geofig_engine.core.link import LinkTransform
-from geofig_engine.core.spec import FigureSpec, build_spec
-from geofig_engine.core.stat import StatIdentity
+from geofig_engine.core.stat import (
+    StatIdentity,
+    StatIonFractions,
+    StatTriaxisFractions,
+)
+from geofig_engine.engine.recipe_plan import ChildPlan, DerivedStep
 from geofig_engine.utils.typing import SourceType
 from geofig_engine.engine.template_description import (
     data_requirement,
@@ -31,7 +33,10 @@ from geofig_engine.engine.template_description import (
 )
 
 if TYPE_CHECKING:
-    from geofig_engine.engine.api import SpecRecipe
+    import pandas as pd
+
+    from geofig_engine.core.spec import FigureSpec
+    from geofig_engine.engine.api import TemplateRecipe
 
 _SQRT3_2 = math.sqrt(3) / 2.0
 _SQRT2 = math.sqrt(2)
@@ -48,12 +53,24 @@ _PIPER_ION_LABELS: dict[str, str] = {
     "Cl": r"$Cl^{-}$",
 }
 
+#: Mapping channels that pass through to every child point layer.
+_VISUAL_CHANNELS = ("color", "marker", "size", "alpha")
+
 
 def _resolve_ion_label(channel: str, overrides: dict[str, str] | None) -> str:
     """Display label for a channel: explicit override, then known-ion, then name."""
     if overrides and channel in overrides:
         return overrides[channel]
     return _PIPER_ION_LABELS.get(channel, channel)
+
+
+def _validate_axis_label_policy(axis_label_policy: str) -> str:
+    if axis_label_policy not in ("upright", "parallel"):
+        raise ValueError(
+            f"axis_label_policy must be 'upright' or 'parallel', got "
+            f"{axis_label_policy!r}"
+        )
+    return axis_label_policy
 
 
 PIPER_DEFAULTS: dict[str, Any] = {
@@ -67,10 +84,86 @@ PIPER_DEFAULTS: dict[str, Any] = {
 }
 
 
+def _visual_mapping(
+    mapping: dict[str, Any],
+    point_size: float | None,
+) -> dict[str, Any]:
+    """Bind the visual channels (and an optional constant point size)."""
+    visuals = {
+        channel: mapping[channel]
+        for channel in _VISUAL_CHANNELS
+        if channel in mapping
+    }
+    if point_size is not None and "size" not in visuals:
+        visuals["size"] = point_size
+    return visuals
+
+
+def _triangle_child(
+    *,
+    name: str,
+    columns: tuple[str, str, str],
+    handedness: str,
+    labels: tuple[str, str, str],
+    transform: LinkTransform,
+    settings: dict[str, Any],
+    visuals: dict[str, Any],
+) -> ChildPlan:
+    """One ternary child fed by ``StatTriaxisFractions`` + ``CoordTriaxis``."""
+    layer_mapping: dict[str, SourceType] = {"x": "x", "y": "y", "z": "z"}
+    layer_mapping.update(visuals)
+    return ChildPlan(
+        name=name,
+        layers=[
+            Layer(
+                geom=GeomPoint(),
+                stat=StatTriaxisFractions(columns=columns, zero_total="nan"),
+                mapping=layer_mapping,
+                zorder=10,
+            )
+        ],
+        coord=CoordTriaxis(
+            channels=("x", "y", "z"),
+            handedness=handedness,
+            labels=labels,
+        ),
+        transform=transform,
+        settings=settings,
+    )
+
+
+def _diamond_child(
+    *,
+    settings: dict[str, Any],
+    transform: LinkTransform,
+    visuals: dict[str, Any],
+) -> ChildPlan:
+    """The diamond child consuming ``StatIonFractions``' percentage columns."""
+    layer_mapping: dict[str, SourceType] = {
+        "x": "dia_anion_pct",
+        "y": "dia_cation_pct",
+    }
+    layer_mapping.update(visuals)
+    return ChildPlan(
+        name="diamond",
+        layers=[
+            Layer(
+                geom=GeomPoint(),
+                stat=StatIdentity(),
+                mapping=layer_mapping,
+                zorder=10,
+            )
+        ],
+        coord=CoordCartesian(),
+        transform=transform,
+        settings=settings,
+    )
+
+
 @template_metadata(
     name="piper",
     summary="Linked-axes Piper diagram for cation and anion concentrations.",
-    recipe="spec",
+    recipe="template",
     data_requirements=[
         data_requirement(
             "ions",
@@ -91,182 +184,63 @@ def piper_builder(
     mapping: dict[str, SourceType] | None = None,
     settings: dict[str, Any] | None = None,
     **_: Any,
-) -> "SpecRecipe":
-    """Native registry builder for ``piper`` (18.4 wp2).
+) -> "TemplateRecipe":
+    """Native registry builder for ``piper`` (Phase 23 WP5).
 
-    The linked-axes math stays in :func:`build_piper_specs`; this builder only
-    resolves registry settings/mapping into the returned :class:`SpecRecipe`.
+    Returns a unified :class:`~geofig_engine.engine.api.TemplateRecipe` with one
+    derived step (the diamond percentages) and three linked child plans. The
+    ``TemplateRecipe`` import is deferred so this template module never depends
+    on ``engine.api`` at import time.
     """
-    from geofig_engine.engine.api import SpecRecipe
+    from geofig_engine.engine.api import TemplateRecipe
 
-    default_settings = {**PIPER_DEFAULTS, **(settings or {})}
-    builder_mapping = dict(mapping or {})
+    options = {**PIPER_DEFAULTS, **(settings or {})}
+    axis_label_policy = _validate_axis_label_policy(options["axis_label_policy"])
+    left_tri = tuple(options["left_tri"])
+    right_tri = tuple(options["right_tri"])
+    labels = options["labels"]
+    fontsize = options["fontsize"]
+    point_size = options["point_size"]
 
-    def build_specs(
-        frame: pd.DataFrame,
-        runtime_mapping: dict[str, SourceType] | None = None,
-        runtime_settings: dict[str, Any] | None = None,
-        coord: Coord | None = None,
-    ) -> list[FigureSpec]:
-        options = {**default_settings, **(runtime_settings or {})}
-        effective_mapping = {**builder_mapping, **(runtime_mapping or {})}
-        return build_piper_specs(
-            frame,
-            left_tri=options["left_tri"],
-            right_tri=options["right_tri"],
-            mapping=effective_mapping or None,
-            title=options["title"],
-            labels=options["labels"],
-            axis_label_policy=options["axis_label_policy"],
-            fontsize=options["fontsize"],
-            point_size=options["point_size"],
-        )
-
-    return SpecRecipe(
-        name="piper",
-        default_settings=default_settings,
-        build_specs=build_specs,
-    )
-
-
-def build_piper_specs(
-    data: pd.DataFrame,
-    left_tri: tuple[str, str, str] = ("Ca", "Mg", "Na+K"),
-    right_tri: tuple[str, str, str] = ("HCO3", "SO4", "Cl"),
-    mapping: dict[str, SourceType] | None = None,
-    title: str = "Piper Diagram",
-    labels: dict[str, str] | None = None,
-    axis_label_policy: str = "parallel",
-    fontsize: float | None = None,
-    point_size: float | None = None,
-) -> list[FigureSpec]:
-    """Build a Piper FigureSpec using linked axes.
-
-    Returns a single-element list containing a FigureSpec with 3 children:
-    - Left cation triangle (TernaryCoord left-handed, LinkTransform scale 0.5)
-    - Right anion triangle (TernaryCoord right-handed, LinkTransform scale -0.5)
-    - Diamond (CoordCartesian, LinkTransform rotate 45° + scale + translate)
-
-    ``labels`` optionally maps a channel (data column) name to a display label
-    (e.g. ``{"Ca": "$Ca^{2+}$"}``); defaults provide charge-bearing mathtext
-    labels for the standard ion columns.
-
-    ``axis_label_policy`` ("upright" or "parallel") controls the rotation of the
-    axis labels only (ternary ion names and diamond axis titles). The default
-    ``"parallel"`` rotates them alongside their edge/axis while tick labels remain
-    upright; pass ``"upright"`` to keep the ion names horizontal and the diamond
-    titles horizontal.
-
-    ``fontsize`` sets the generic font-size fallback on the parent and all three
-    children. ``point_size`` sets a constant marker size on the three point
-    layers unless ``mapping`` already supplies a ``size`` channel. Both are
-    optional and absent by default.
-    """
-    if axis_label_policy not in ("upright", "parallel"):
-        raise ValueError(
-            f"axis_label_policy must be 'upright' or 'parallel', got "
-            f"{axis_label_policy!r}"
-        )
     # axis_label_policy applies to the labels; tick labels stay on label_policy.
-    child_settings = {"axis_arrows": True, "axis_label_policy": axis_label_policy}
+    child_settings: dict[str, Any] = {
+        "axis_arrows": True,
+        "axis_label_policy": axis_label_policy,
+    }
     if fontsize is not None:
         child_settings["fontsize"] = fontsize
-    point_extra: dict[str, float] = {}
-    if point_size is not None:
-        point_extra["size"] = point_size
 
-    # -- validate ion columns exist --
-    all_ions = set(left_tri + right_tri)
-    missing = [c for c in all_ions if c not in data.columns]
-    if missing:
-        raise ValueError(
-            f"Piper data must contain ion columns {missing}; "
-            f"available: {sorted(data.columns)}"
-        )
+    visuals = _visual_mapping(dict(mapping or {}), point_size)
 
-    # -- diamond percentage data --
-    cat_total = data[list(left_tri)].sum(axis=1)
-    an_total = data[list(right_tri)].sum(axis=1)
-    dia_cation_pct = (data[left_tri[0]] + data[left_tri[1]]) / cat_total.replace(0.0, np.nan) * 100
-    dia_cation_pct = dia_cation_pct.fillna(0.0)
-    dia_anion_pct = (data[right_tri[1]] + data[right_tri[2]]) / an_total.replace(0.0, np.nan) * 100
-    dia_anion_pct = dia_anion_pct.fillna(0.0)
-
-    # -- visual mapping for color/marker/etc. passthrough --
-    visuals: dict[str, pd.Series] = {}
-    if mapping:
-        for channel, source in mapping.items():
-            if isinstance(source, str) and source in data.columns:
-                visuals[channel] = data[source]
-            elif isinstance(source, pd.Series):
-                visuals[channel] = source
-
-    # -- data augmentation: inject diamond coords --
-    aug = data.copy()
-    aug["_dia_anion_pct"] = dia_anion_pct
-    aug["_dia_cation_pct"] = dia_cation_pct
-
-    # -- build mappings (column references for ternary, passthrough for diamond) --
     # Channel order = (apex, bottom-left, bottom-right) in the equilateral
     # ternary projection. Left triangle: apex=Ca, bottom-left=Mg. Right
     # triangle (right-handed mirror): apex=Cl, bottom-right=SO4.
     left_channels = (left_tri[0], left_tri[1], left_tri[2])
     right_channels = (right_tri[2], right_tri[1], right_tri[0])
+    left_labels = tuple(_resolve_ion_label(ch, labels) for ch in left_channels)
+    right_labels = tuple(_resolve_ion_label(ch, labels) for ch in right_channels)
 
-    left_mmap: dict[str, SourceType] = {ch: [ch] for ch in left_channels}
-    left_mmap.update(visuals)
-
-    right_mmap: dict[str, SourceType] = {ch: [ch] for ch in right_channels}
-    right_mmap.update(visuals)
-
-    dia_mmap: dict[str, SourceType] = {
-        "x": ["_dia_anion_pct"],
-        "y": ["_dia_cation_pct"],
-    }
-    dia_mmap.update(visuals)
-
-    # -- child FigureSpecs --
-    left = FigureSpec(
-        data=aug,
-        mappings=left_mmap,
-        settings=dict(child_settings),
-        context={},
-        template_name="piper",
-        coord=TernaryCoord(
-            channels=left_channels,
-            handedness="left",
-            labels=tuple(_resolve_ion_label(ch, labels) for ch in left_channels),
-        ),
+    left = _triangle_child(
+        name="cation",
+        columns=left_channels,
+        handedness="left",
+        labels=left_labels,
         transform=LinkTransform().scale(0.5, 0.5),
-        layers=[LayerSpec(
-            geom=GeomPoint(),
-            stat=StatIdentity(),
-            visual_mapping={**visuals, **point_extra, **{ch: aug[ch] for ch in left_channels}},
-            zorder=10,
-        )],
-    )
-    right = FigureSpec(
-        data=aug,
-        mappings=right_mmap,
         settings=dict(child_settings),
-        context={},
-        template_name="piper",
-        coord=TernaryCoord(
-            channels=right_channels,
-            handedness="right",
-            labels=tuple(_resolve_ion_label(ch, labels) for ch in right_channels),
-        ),
+        visuals=visuals,
+    )
+    right = _triangle_child(
+        name="anion",
+        columns=right_channels,
+        handedness="right",
+        labels=right_labels,
         transform=LinkTransform().scale(-0.5, 0.5).translate(1.2, 0.0),
-        layers=[LayerSpec(
-            geom=GeomPoint(),
-            stat=StatIdentity(),
-            visual_mapping={**visuals, **point_extra, **{ch: aug[ch] for ch in right_channels}},
-            zorder=10,
-        )],
+        settings=dict(child_settings),
+        visuals=visuals,
     )
 
     dia_pct = _SQRT3_2 / 100.0
-    diamond_settings = {
+    diamond_settings: dict[str, Any] = {
         "axis_arrows": True,
         "axis_label_policy": axis_label_policy,
         "xlim": (0, 100),
@@ -288,35 +262,90 @@ def build_piper_specs(
     }
     if fontsize is not None:
         diamond_settings["fontsize"] = fontsize
-    diamond = FigureSpec(
-        data=aug,
-        mappings=dia_mmap,
+    diamond = _diamond_child(
         settings=diamond_settings,
-        context={},
-        template_name="piper",
-        coord=CoordCartesian(),
         transform=LinkTransform()
         .rotate(45.0)
         .scale(_SQRT2 / 400.0, dia_pct * _SQRT2 / 2.0)
         .translate(0.6, 0.1),
-        layers=[LayerSpec(
-            geom=GeomPoint(),
-            stat=StatIdentity(),
-            visual_mapping={**visuals, **point_extra, "x": aug["_dia_anion_pct"], "y": aug["_dia_cation_pct"]},
-            zorder=10,
-        )],
+        visuals=visuals,
     )
 
-    # -- parent FigureSpec --
-    parent_settings = {"figsize": (10, 8), "title": title}
+    parent_settings: dict[str, Any] = {"figsize": (10, 8), "title": options["title"]}
     if fontsize is not None:
         parent_settings["fontsize"] = fontsize
-    parent = FigureSpec(
-        data=aug,
-        mappings={},
-        settings=parent_settings,
-        context={},
-        template_name="piper",
+
+    return TemplateRecipe(
+        name="piper",
+        default_settings=parent_settings,
+        mapping_consumed=True,
+        derived=(
+            DerivedStep(
+                name="ion_fractions",
+                stat=StatIonFractions(cations=left_tri, anions=right_tri),
+                columns=("dia_anion_pct", "dia_cation_pct"),
+            ),
+        ),
         children=(left, right, diamond),
     )
-    return [parent]
+
+
+def build_piper_specs(
+    data: "pd.DataFrame",
+    left_tri: tuple[str, str, str] = ("Ca", "Mg", "Na+K"),
+    right_tri: tuple[str, str, str] = ("HCO3", "SO4", "Cl"),
+    mapping: dict[str, SourceType] | None = None,
+    title: str = "Piper Diagram",
+    labels: dict[str, str] | None = None,
+    axis_label_policy: str = "parallel",
+    fontsize: float | None = None,
+    point_size: float | None = None,
+) -> "list[FigureSpec]":
+    """Build a Piper FigureSpec using linked axes (compatibility wrapper).
+
+    Returns a single-element list containing a FigureSpec with 3 children:
+    - Left cation triangle (``CoordTriaxis`` left-handed, LinkTransform scale 0.5)
+    - Right anion triangle (``CoordTriaxis`` right-handed, LinkTransform scale -0.5)
+    - Diamond (CoordCartesian, LinkTransform rotate 45° + scale + translate)
+
+    ``labels`` optionally maps a channel (data column) name to a display label
+    (e.g. ``{"Ca": "$Ca^{2+}$"}``); defaults provide charge-bearing mathtext
+    labels for the standard ion columns.
+
+    ``axis_label_policy`` ("upright" or "parallel") controls the rotation of the
+    axis labels only (ternary ion names and diamond axis titles). The default
+    ``"parallel"`` rotates them alongside their edge/axis while tick labels remain
+    upright; pass ``"upright"`` to keep the ion names horizontal and the diamond
+    titles horizontal.
+
+    ``fontsize`` sets the generic font-size fallback on the parent and all three
+    children. ``point_size`` sets a constant marker size on the three point
+    layers unless ``mapping`` already supplies a ``size`` channel. Both are
+    optional and absent by default.
+    """
+    _validate_axis_label_policy(axis_label_policy)
+
+    # -- validate ion columns exist (legacy error message) --
+    all_ions = set(left_tri + right_tri)
+    missing = [c for c in all_ions if c not in data.columns]
+    if missing:
+        raise ValueError(
+            f"Piper data must contain ion columns {missing}; "
+            f"available: {sorted(data.columns)}"
+        )
+
+    from geofig_engine.engine.api import build_template_specs
+
+    recipe = piper_builder(
+        mapping=mapping,
+        settings={
+            "left_tri": left_tri,
+            "right_tri": right_tri,
+            "title": title,
+            "labels": labels,
+            "axis_label_policy": axis_label_policy,
+            "fontsize": fontsize,
+            "point_size": point_size,
+        },
+    )
+    return build_template_specs(data, recipe)

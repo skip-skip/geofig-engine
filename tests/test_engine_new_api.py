@@ -720,14 +720,22 @@ class TestBuildTemplateSpecs:
             assert captured[key] is None
 
     @pytest.mark.parametrize("key", ["piper", "stiff"])
-    def test_spec_recipe_restrictions_and_messages_unchanged(self, key):
+    def test_capability_restrictions_come_from_declared_metadata(self, key):
         frame = make_dataset().dataframe
         iterator = DimensionIterator(channel="group", dimensions=["group"])
 
-        with pytest.raises(ValueError, match=r"Unsupported combination.*v0\.4\.0"):
+        with pytest.raises(
+            ValueError, match=r"Unsupported combination.*declared capability"
+        ) as iter_exc:
             build_template_specs(frame, key, iterators=[iterator])
-        with pytest.raises(ValueError, match=r"Unsupported combination.*v0\.4\.0"):
+        with pytest.raises(
+            ValueError, match=r"Unsupported combination.*declared capability"
+        ) as facet_exc:
             build_template_specs(frame, key, facet=FacetWrap(by="group"))
+
+        for exc in (iter_exc, facet_exc):
+            assert "SpecRecipe" not in str(exc.value)
+            assert "v0.4.0" not in str(exc.value)
 
     def test_single_build_path_has_no_spec_recipe_branch(self):
         import inspect

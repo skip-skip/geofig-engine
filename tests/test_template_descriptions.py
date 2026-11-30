@@ -316,11 +316,18 @@ class TestDeclaredContracts:
         assert payload["template"]["complete"] is True
         json.dumps(payload, allow_nan=False)
 
-    def test_spec_recipes_publish_data_columns_without_layer_mappings(self):
+    def test_piper_and_stiff_publish_data_columns_without_layer_mappings(self):
         piper = describe_template("piper")["template"]
-        assert piper["recipe"] == "spec"
+        assert piper["recipe"] == "template"
+        assert piper["complete"] is True
         assert piper["capabilities"] == {"iterators": False, "facet": False}
         assert piper["data"]["requirements"][0]["source"].startswith("settings.")
+        assert [field["key"] for field in piper["mapping"]["fields"]] == [
+            "color",
+            "marker",
+            "size",
+            "alpha",
+        ]
 
         stiff = describe_template("stiff")["template"]
         assert stiff["recipe"] == "spec"

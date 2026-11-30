@@ -589,7 +589,7 @@ class FigureGenerator:
                         layers=list(child.layers),
                         coord=child.coord or parent.coord,
                         facet=parent.facet,
-                        settings={**settings, **dict(child.settings)},
+                        settings=dict(child.settings),
                         transform=child.transform,
                     )
                 )

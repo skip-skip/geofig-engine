@@ -438,8 +438,8 @@ Built-in Coords:
   bounds/margins, axis formatting (degrees), basemap support (optional `[geo]`
   extra). Used by `site_map` and `cluster_map` templates.
 
-Advanced figures (e.g. Piper, Stiff) are ordinary cartesian/ternary figures: they
-compose `CoordCartesian` / `TernaryCoord` with nested `FigureSpec` children or
+Advanced figures (e.g. Piper, Stiff) are ordinary cartesian/triaxial figures: they
+compose `CoordCartesian` / `CoordTriaxis` with nested `FigureSpec` children or
 settings-driven frames. The Stiff diagram is a cartesian template (`CoordCartesian`
 with named/absolute tick labels and a `GeomPolygon` layer); there are no dedicated
 coord subclasses for it. Dependency rules are unchanged.
@@ -750,13 +750,15 @@ The legacy keys (`histogram`, `pie`, `radar`, `timeseries`, `isotope`,
 `npr_nnp`, `anp_agp`, `nagph_nag`, `piper`, `stiff`) are seeded directly to
 native `*_builder` callables. Every builder shape normalizes to the **unified**
 `TemplateRecipe` (`Recipe` is an alias) and runs through one
-`build_recipe_specs(recipe, BuildContext)` path; `piper` and `stiff` still
-return the deprecated `SpecRecipe` wrapper in Phase 23 WP4, adapted to a private
-`SpecPlan` (direct migration is WP5 / WP6). The optional plan hooks `derived`
-(`DerivedStep`), `children` (`ChildPlan`), and `settings_from_data` cover
-derived columns, nested linked axes, and data-derived structural settings
-without a second public recipe type. Unsupported `iterators` / `facet` errors
-come from `TemplateDescription.capabilities`, not the recipe type.
+`build_recipe_specs(recipe, BuildContext)` path; `piper` migrated directly to a
+`TemplateRecipe` with `derived` (`DerivedStep`) plus three `children`
+(`ChildPlan`) in Phase 23 WP5, and `stiff` still returns the deprecated
+`SpecRecipe` wrapper, adapted to a private `SpecPlan`, until WP6. The optional
+plan hooks `derived` (`DerivedStep`), `children` (`ChildPlan`), and
+`settings_from_data` cover derived columns, nested linked axes, and
+data-derived structural settings without a second public recipe type.
+Unsupported `iterators` / `facet` errors come from
+`TemplateDescription.capabilities`, not the recipe type.
 `FigureTemplate` factories and scalar/spec-builder functions remain supported
 compatibility surfaces; the deprecated `legacy_adapter` shim is retained but
 is no longer used for registry seeding and is removed no earlier than 1.0.0.

@@ -390,6 +390,29 @@ class TestFacetConflict:
         with pytest.raises(NotImplementedError, match="facets"):
             _render(spec)
 
+    def test_piper_facet_rejected_by_declared_capabilities(self):
+        # A recipe with children is not rejected because of its type or shape;
+        # the engine rejects the facet from the declared capability metadata
+        # before a spec (and its children) are ever built.
+        from geofig_engine import build_template_specs
+
+        data = pd.DataFrame(
+            {
+                "Ca": [1.0],
+                "Mg": [0.5],
+                "Na+K": [0.3],
+                "HCO3": [2.0],
+                "SO4": [0.2],
+                "Cl": [0.1],
+            }
+        )
+        with pytest.raises(
+            ValueError, match=r"Unsupported combination.*declared capability"
+        ) as excinfo:
+            build_template_specs(data, "piper", facet=FacetWrap(by="Ca"))
+        assert "SpecRecipe" not in str(excinfo.value)
+        assert "v0.4.0" not in str(excinfo.value)
+
 
 class TestEnginePassthrough:
     def test_engine_builds_specs_without_links(self):

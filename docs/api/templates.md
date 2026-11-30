@@ -307,18 +307,22 @@ Violations raise `ValueError`.
 
 ## Spec builders
 
-`piper` and `stiff` are inherently composite linked-axes figures. Their native
-registry builders return the deprecated `SpecRecipe` wrapper (removed no earlier
-than 1.0.0), which `recipe_from` normalizes into a `TemplateRecipe` with a
-private `SpecPlan`; `render_template` invokes its `build_specs` once with the
-coerced provider frame. The resulting [`FigureSpec`](core.md#layers--specs)
-objects then follow the normal renderer/legend/savedir path. These keys declare
-`capabilities.iterators = False` and `capabilities.facet = False`, so the
-unified build path rejects `iterators` / `facet` with a `ValueError`. The
-scalar/spec-builder functions at the end of this section remain direct
-compatibility entry points.
+`piper` and `stiff` are inherently composite linked-axes figures. `piper`
+returns a unified `TemplateRecipe` with three `ChildPlan`s: the cation and anion
+triangles are ordinary `StatTriaxisFractions` + `CoordTriaxis` layers and the
+diamond consumes `StatIonFractions`' `dia_anion_pct` / `dia_cation_pct` outputs
+through a `CoordCartesian` child. `stiff` still returns the deprecated
+`SpecRecipe` wrapper (removed no earlier than 1.0.0), which `recipe_from`
+normalizes into a `TemplateRecipe` with a private `SpecPlan`. Both keys run
+through the same unified `build_recipe_specs` path; the resulting
+[`FigureSpec`](core.md#layers--specs) objects then follow the normal
+renderer/legend/savedir path. These keys declare `capabilities.iterators =
+False` and `capabilities.facet = False`, so the unified build path rejects
+`iterators` / `facet` with a `ValueError` from declared metadata (no
+recipe-type wording). The scalar/spec-builder functions at the end of this
+section remain direct compatibility entry points.
 
-### `piper_builder(mapping=None, settings=None, **_) -> SpecRecipe`
+### `piper_builder(mapping=None, settings=None, **_) -> TemplateRecipe`
 
 | Flat `settings` key | Default | Description |
 | --- | --- | --- |
@@ -350,10 +354,12 @@ raise `ValueError`.
 
 Builds a Piper diagram using linked axes. Returns a single-element `list` of
 `FigureSpec`: a parent cartesian axis (the diamond, world space) with three
-children — the cation triangle (`TernaryCoord`, left-handed, scale 0.5), the
-anion triangle (`TernaryCoord`, right-handed, mirrored + translated), and the
-diamond (`CoordCartesian`, `LinkTransform` rotate 45° + scale + translate)
-with two `SecondaryAxis` declarations for the cation/anion percentage scales.
+children — the cation triangle (`CoordTriaxis`, left-handed, scale 0.5, fed by
+`StatTriaxisFractions`), the anion triangle (`CoordTriaxis`, right-handed,
+mirrored + translated), and the diamond (`CoordCartesian`, `LinkTransform`
+rotate 45° + scale + translate) with two `SecondaryAxis` declarations for the
+cation/anion percentage scales. It delegates to the unified
+`build_template_specs` path over the `piper_builder()` recipe.
 
 | Param | Type | Description |
 | --- | --- | --- |
@@ -412,8 +418,10 @@ side-effect-free. Notable declarations:
   builder runs.
 - `site_map` and `particle_overlay` publish auto-detection `candidates` for
   coordinate, group, label, boundary, image, class, and area columns.
-- `piper` and `stiff` expose required data columns and no misleading layer
-  mappings; both disable iterator/facet capabilities.
+- `piper` exposes required data columns plus visual mapping fields
+  (`color`, `marker`, `size`, `alpha`) with `recipe="template"`; `stiff`
+  exposes required data columns and no misleading layer mappings. Both disable
+  iterator/facet capabilities.
 
 ### Mapping proxy catalog
 
