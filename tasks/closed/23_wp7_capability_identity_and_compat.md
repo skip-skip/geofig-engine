@@ -1,6 +1,6 @@
 # Capability negotiation, template identity, and compatibility closeout
 
-**Status**: open
+**Status**: complete
 **Phase**: 23
 **Version target**: v0.8.0
 **Dependencies**: `23_wp5_piper_triaxis_migration.md`, `23_wp6_stiff_declarative_migration.md`
