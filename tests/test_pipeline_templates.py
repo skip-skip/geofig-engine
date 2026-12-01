@@ -3,8 +3,8 @@ Phase 15 wp6 / 18.4 wp1-wp3: registry-templated rendering through ``render_templ
 
 Covers the pipeline builders plus the ten legacy keys. The eight
 ``FigureTemplate`` factories resolve to native ``*_builder`` functions;
-``piper`` resolves to a unified ``TemplateRecipe`` (Phase 23 WP5) and ``stiff``
-still returns a first-class ``SpecRecipe`` builder until WP6.
+``piper`` and ``stiff`` resolve to unified ``TemplateRecipe`` builders
+(Phase 23 WP5 / WP6); no seeded key returns a live ``SpecRecipe``.
 """
 
 import hashlib
@@ -117,16 +117,15 @@ LEGACY_RENDER_CASES = [
     ("nagph_nag", {"x": "x", "y": "y"}),
 ]
 
-SPEC_RECIPE_KEYS = ["stiff"]
+SPEC_RECIPE_KEYS: list[str] = []
 
 #: Seeded keys whose builders return the deprecated ``SpecRecipe`` wrapper.
-SPEC_RECIPE_BUILDERS = {
-    "stiff": stiff_builder,
-}
+SPEC_RECIPE_BUILDERS: dict[str, object] = {}
 
 #: Seeded keys whose builders return a unified ``TemplateRecipe`` (WP5+).
 TEMPLATE_RECIPE_BUILDERS = {
     "piper": piper_builder,
+    "stiff": stiff_builder,
 }
 
 #: Seeded keys that reject iterators/facets via declared capabilities.
@@ -289,22 +288,13 @@ class TestLegacyRegistryKeys:
         assert "legacy_adapter" not in source
         assert "not registry-adaptable" not in source
 
-    @pytest.mark.parametrize("key,builder", SPEC_RECIPE_BUILDERS.items())
-    def test_spec_recipe_keys_seed_native_builders(self, key, builder):
-        assert get_template(key) is builder
-
     @pytest.mark.parametrize("key,builder", TEMPLATE_RECIPE_BUILDERS.items())
     def test_template_recipe_keys_seed_native_builders(self, key, builder):
         assert get_template(key) is builder
 
-    @pytest.mark.parametrize("key", SPEC_RECIPE_KEYS)
-    def test_spec_recipe_key_returns_spec_recipe(self, key):
-        recipe = get_template(key)()
-        assert isinstance(recipe, SpecRecipe)
-        normalized = recipe_from(recipe)
-        assert isinstance(normalized, TemplateRecipe)
-        assert normalized.name == recipe.name
-        assert normalized._plan is not None
+    def test_no_seeded_keys_are_declared_as_spec_recipes(self):
+        assert SPEC_RECIPE_KEYS == []
+        assert SPEC_RECIPE_BUILDERS == {}
 
     @pytest.mark.parametrize("key", list(TEMPLATE_RECIPE_BUILDERS))
     def test_template_recipe_key_returns_template_recipe(self, key):
@@ -312,7 +302,13 @@ class TestLegacyRegistryKeys:
         assert isinstance(recipe, TemplateRecipe)
         assert not isinstance(recipe, SpecRecipe)
         assert recipe.name == key
-        assert recipe.children
+        assert recipe.children or recipe.derived
+
+    def test_no_seeded_key_returns_a_live_spec_recipe(self):
+        for key, builder in ALL_SEEDED_BUILDERS.items():
+            recipe = builder()
+            assert not isinstance(recipe, SpecRecipe), key
+            assert isinstance(recipe_from(recipe), TemplateRecipe)
 
     def test_recipe_from_error_mentions_spec_recipe(self):
         with pytest.raises(TypeError, match="SpecRecipe"):

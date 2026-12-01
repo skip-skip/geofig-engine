@@ -17,8 +17,10 @@ from geofig_engine import render_template
 from geofig_engine.core.axis import parse_axis_settings
 from geofig_engine.core.coord import CoordCartesian
 from geofig_engine.core.geom import GeomLine, GeomPolygon
-from geofig_engine.core.spec import FigureSpec
-from geofig_engine.engine.api import SpecRecipe
+from geofig_engine.core.layer import LayerSpec
+from geofig_engine.core.spec import FigureSpec, build_spec
+from geofig_engine.core.stat import StatIdentity, StatStiffVertices
+from geofig_engine.engine.api import SpecRecipe, TemplateRecipe, build_template_specs
 from geofig_engine.renderers import MatplotlibRenderer
 from geofig_engine.renderers.matplotlib.renderer import _nice_tick_max
 from geofig_engine.serialize import spec_from_json, spec_to_json
@@ -26,6 +28,61 @@ from geofig_engine.templates import plot_stiff, stiff_builder
 
 CATIONS = {0: "Mg\u00b2\u207a", 1: "Ca\u00b2\u207a", 2: "Na\u207a+K\u207a"}
 ANIONS = {0: "SO\u2084\u00b2\u207b", 1: "HCO\u2083\u207b", 2: "Cl\u207b"}
+_GOLDEN_IONS = dict(ca=50, mg=20, na_k=30, cl=40, hco3=10, so4=30)
+
+
+def _pre_wp_golden_spec():
+    """The literal spec the pre-WP Stiff builder produced for ``_GOLDEN_IONS``."""
+    values = _GOLDEN_IONS
+    poly_x = [-values["na_k"], -values["ca"], -values["mg"]]
+    poly_x += [values["cl"], values["hco3"], values["so4"], poly_x[0]]
+    poly_y = [2, 1, 0, 0, 1, 2, 2]
+    tick_max = _nice_tick_max(max(values.values()))
+    ylo, yhi = -0.55, 2.5
+    settings = {
+        "figsize": (6, 6),
+        "title": "",
+        "xlim": (-1.5 * tick_max, 1.5 * tick_max),
+        "ylim": (ylo, yhi),
+        "tick_step": tick_max / 2.0,
+        "grid": False,
+        "label_offset": 0.15,
+        "majortick_length": 0.06,
+        "majortick_offset": 0,
+        "abs_ticks": True,
+        "xlabel": "meq/L",
+        "y_tick_labels": dict(CATIONS),
+        "secondary_y": {
+            "range": [ylo, yhi],
+            "tick_labels": dict(ANIONS),
+        },
+    }
+    layers = [
+        LayerSpec(
+            geom=GeomPolygon(edgecolor="black", edgewidth=1.5),
+            stat=StatIdentity(),
+            visual_mapping={"x": poly_x, "y": poly_y, "color": "lightblue"},
+        ),
+        LayerSpec(
+            geom=GeomLine(),
+            stat=StatIdentity(),
+            visual_mapping={
+                "x": [0, 0],
+                "y": [ylo, yhi],
+                "color": "black",
+                "style": "dashed",
+            },
+        ),
+    ]
+    return build_spec(
+        data=pd.DataFrame({"x": poly_x, "y": poly_y}),
+        mappings={},
+        settings=settings,
+        context={},
+        template_name="stiff",
+        coord=CoordCartesian(),
+        layers=layers,
+    )
 
 
 class TestNiceTickMax:
@@ -282,26 +339,42 @@ class TestStiffRenderSmoke:
 
 
 # ---------------------------------------------------------------------------
-# Registry spec recipe (18.4 wp2)
+# Registry template recipe (Phase 23 WP6)
 # ---------------------------------------------------------------------------
 
 
 class TestStiffRegistryRecipe:
-    _SAMPLE = dict(ca=50, mg=20, na_k=30, cl=40, hco3=10, so4=30)
+    _SAMPLE = _GOLDEN_IONS
 
     @staticmethod
     def _frame(**overrides):
         values = {**TestStiffRegistryRecipe._SAMPLE, **overrides}
         return pd.DataFrame({key: [value] for key, value in values.items()})
 
-    def test_builder_returns_spec_recipe(self):
+    @staticmethod
+    def _png_bytes(fig):
+        from io import BytesIO
+
+        buffer = BytesIO()
+        fig.savefig(buffer, format="png")
+        return buffer.getvalue()
+
+    def test_builder_returns_template_recipe(self):
         recipe = stiff_builder()
-        assert isinstance(recipe, SpecRecipe)
+        assert isinstance(recipe, TemplateRecipe)
+        assert not isinstance(recipe, SpecRecipe)
         assert recipe.name == "stiff"
+
+    def test_recipe_declares_derived_vertices_and_settings_hook(self):
+        recipe = stiff_builder()
+        assert [step.name for step in recipe.derived] == ["vertices"]
+        assert isinstance(recipe.derived[0].stat, StatStiffVertices)
+        assert set(recipe.derived[0].columns) == {"x", "y"}
+        assert callable(recipe.settings_from_data)
 
     def test_build_specs_matches_plot_stiff(self):
         recipe = stiff_builder()
-        specs = recipe.build_specs(self._frame(), None, recipe.default_settings, None)
+        specs = build_template_specs(self._frame(), recipe)
         assert len(specs) == 1
 
         spec = specs[0]
@@ -313,23 +386,20 @@ class TestStiffRegistryRecipe:
         ]
 
     def test_render_template_matches_plot_stiff_png(self):
-        from io import BytesIO
-
         canonical = render_template(data=self._frame(), template="stiff")[0]
-        legacy = MatplotlibRenderer().render(plot_stiff(**self._SAMPLE))
+        direct = MatplotlibRenderer().render(plot_stiff(**self._SAMPLE))
+        assert self._png_bytes(canonical) == self._png_bytes(direct)
 
-        payloads = []
-        for fig in (canonical, legacy):
-            buffer = BytesIO()
-            fig.savefig(buffer, format="png")
-            payloads.append(buffer.getvalue())
-        assert payloads[0] == payloads[1]
+    def test_render_template_matches_pre_wp_golden_png(self):
+        canonical = render_template(data=self._frame(), template="stiff")[0]
+        golden = MatplotlibRenderer().render(_pre_wp_golden_spec())
+        assert self._png_bytes(canonical) == self._png_bytes(golden)
 
     def test_settings_override_reaches_render(self):
         recipe = stiff_builder(
             settings={"title": "Registry Stiff", "figsize": (7, 5), "fontsize": 12}
         )
-        spec = recipe.build_specs(self._frame(), None, recipe.default_settings, None)[0]
+        spec = build_template_specs(self._frame(), recipe)[0]
         assert spec.settings["title"] == "Registry Stiff"
         assert spec.settings["figsize"] == (7, 5)
         assert spec.settings["fontsize"] == 12
@@ -342,26 +412,57 @@ class TestStiffRegistryRecipe:
         assert figure._suptitle.get_text() == "Registry Stiff"
         assert figure.get_size_inches().tolist() == [7.0, 5.0]
 
+    def test_user_presentation_wins_over_defaults(self):
+        spec = build_template_specs(
+            self._frame(),
+            "stiff",
+            settings={"title": "Mine", "figsize": (8, 4), "fontsize": 11},
+        )[0]
+        assert spec.settings["title"] == "Mine"
+        assert spec.settings["figsize"] == (8, 4)
+        assert spec.settings["fontsize"] == 11
+
+    def test_data_derived_structural_settings_override_user_values(self):
+        spec = build_template_specs(
+            self._frame(),
+            "stiff",
+            settings={
+                "title": "Mine",
+                "xlim": (0, 0),
+                "ylim": (0, 0),
+                "tick_step": 999,
+                "secondary_y": {"range": [0, 0], "tick_labels": {0: "wrong"}},
+            },
+        )[0]
+        assert spec.settings["title"] == "Mine"
+        assert spec.settings["xlim"] == (-75.0, 75.0)
+        assert spec.settings["ylim"] == (-0.55, 2.5)
+        assert spec.settings["tick_step"] == 25.0
+        assert spec.settings["secondary_y"]["range"] == list(spec.settings["ylim"])
+        assert spec.settings["secondary_y"]["tick_labels"] == ANIONS
+
     def test_missing_ion_column_raises(self):
         frame = self._frame().drop(columns=["ca"])
-        recipe = stiff_builder()
-        with pytest.raises(ValueError, match="requires ion columns"):
-            recipe.build_specs(frame, None, recipe.default_settings, None)
+        with pytest.raises(ValueError, match=r"requires missing columns.*\['ca'\]"):
+            build_template_specs(frame, "stiff")
 
-    def test_multiple_rows_raise(self):
+    def test_multiple_rows_raise_shared_data_contract_error(self):
         frame = pd.concat([self._frame(), self._frame()], ignore_index=True)
-        recipe = stiff_builder()
-        with pytest.raises(ValueError, match="exactly one row"):
-            recipe.build_specs(frame, None, recipe.default_settings, None)
+        with pytest.raises(
+            ValueError,
+            match=r"Data contract violation for template 'stiff': data.row_count "
+            r"requires exactly 1 row\(s\); got 2",
+        ):
+            build_template_specs(frame, "stiff")
 
-    def test_spec_recipe_rejects_iterators(self):
+    def test_declared_capabilities_reject_iterators(self):
         from geofig_engine.core.iterator import DimensionIterator
 
         iterator = DimensionIterator(channel="ca", dimensions=["ca"])
         with pytest.raises(ValueError, match="Unsupported combination"):
             render_template(data=self._frame(), template="stiff", iterators=[iterator])
 
-    def test_spec_recipe_rejects_facets(self):
+    def test_declared_capabilities_reject_facets(self):
         from geofig_engine.core.facet import Facet
 
         facet = Facet(name="ion", by=("ca",))

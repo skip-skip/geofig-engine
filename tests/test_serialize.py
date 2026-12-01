@@ -44,6 +44,7 @@ from geofig_engine.core.stat import (
     StatSum,
     StatPieLabels,
     StatRadar,
+    StatStiffVertices,
     StatTriaxisFractions,
 )
 from geofig_engine.core.spec import FigureSpec
@@ -393,6 +394,34 @@ class TestStatSerialize:
             "b": [1.0, 0.0],
             "c": [2.0, 0.0],
             "d": [0.0, 0.0],
+        })
+        restored = stat_from_dict(stat_to_dict(g))
+        pd.testing.assert_frame_equal(restored.compute(frame), g.compute(frame))
+
+    def test_stat_stiff_vertices_roundtrip(self):
+        g = StatStiffVertices(
+            ions=("ca", "mg", "na_k", "cl", "hco3", "so4"),
+            ylim=(-1.0, 3.0),
+        )
+        d = stat_to_dict(g)
+        assert d == {
+            "type": "stiff_vertices",
+            "params": {
+                "ions": ["ca", "mg", "na_k", "cl", "hco3", "so4"],
+                "ylim": [-1.0, 3.0],
+            },
+        }
+        restored = stat_from_dict(d)
+        assert type(restored) is StatStiffVertices
+        assert restored.params == g.params
+        assert restored.ions == g.ions
+        assert restored.ylim == g.ylim
+
+    def test_stat_stiff_vertices_roundtrip_computes_identically(self):
+        g = StatStiffVertices()
+        frame = pd.DataFrame({
+            "ca": [10.0], "mg": [5.0], "na_k": [8.0],
+            "cl": [12.0], "hco3": [15.0], "so4": [3.0],
         })
         restored = stat_from_dict(stat_to_dict(g))
         pd.testing.assert_frame_equal(restored.compute(frame), g.compute(frame))

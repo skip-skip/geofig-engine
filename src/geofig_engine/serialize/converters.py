@@ -72,6 +72,7 @@ from geofig_engine.core.stat import (
     StatPieLabels,
     StatRadar,
     StatSmooth,
+    StatStiffVertices,
     StatSum,
     StatTriaxisFractions,
 )
@@ -458,6 +459,11 @@ def stat_from_dict(data: dict) -> Stat:
             output=tuple(params.get("output", ("x", "y", "z"))),
             scale=params.get("scale", "fraction"),
             zero_total=params.get("zero_total", "zero"),
+        )
+    elif name == "stiff_vertices":
+        return StatStiffVertices(
+            ions=tuple(params["ions"]),
+            ylim=tuple(params["ylim"]),
         )
     else:
         raise ValueError(f"Unknown stat type: {name}")

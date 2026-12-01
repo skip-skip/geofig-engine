@@ -557,3 +557,84 @@ class StatTriaxisFractions(Stat):
                 values = values.fillna(0.0)
             out[column] = values.to_numpy()
         return out
+
+
+# ---------------------------------------------------------------------------
+# Stiff vertex stat (Phase 23 WP6) — ion concentrations to polygon geometry
+# ---------------------------------------------------------------------------
+
+_STIFF_IONS = ("ca", "mg", "na_k", "cl", "hco3", "so4")
+_STIFF_YLIM = (-0.55, 2.5)
+
+
+@dataclass(frozen=True)
+class StatStiffVertices(Stat):
+    """Derive Stiff polygon and divider vertices from ion concentrations.
+
+    ``ions`` names the six meq/L columns in canonical order
+    ``(ca, mg, na_k, cl, hco3, so4)``. Each source row produces seven
+    indexed vertex rows: cations on the left at ``y = 2, 1, 0``, anions on
+    the right at ``y = 0, 1, 2``, and a repeat of the first vertex to close
+    the polygon. ``divider_x`` / ``divider_y`` carry the two divider
+    endpoints (the remaining rows are NaN) so callers can derive the frame
+    bounds from the stat output itself.
+    """
+
+    def __init__(
+        self,
+        ions: tuple[str, ...] | list[str] = _STIFF_IONS,
+        ylim: tuple[float, float] | list[float] = _STIFF_YLIM,
+    ) -> None:
+        names = tuple(ions)
+        if len(names) != 6 or not all(
+            isinstance(name, str) and name.strip() for name in names
+        ):
+            raise ValueError("ions must contain exactly six non-empty column names")
+        bounds = tuple(float(value) for value in ylim)
+        if len(bounds) != 2 or bounds[1] <= bounds[0]:
+            raise ValueError("ylim must be an increasing pair of bounds")
+        super().__init__(
+            name="stiff_vertices",
+            params={"ions": list(names), "ylim": list(bounds)},
+        )
+
+    @property
+    def ions(self) -> tuple[str, ...]:
+        return tuple(self.params["ions"])
+
+    @property
+    def ylim(self) -> tuple[float, float]:
+        return tuple(self.params["ylim"])
+
+    def compute(self, data: pd.DataFrame) -> pd.DataFrame:
+        ions = self.ions
+        missing = [column for column in ions if column not in data.columns]
+        if missing:
+            raise ValueError(
+                f"StatStiffVertices requires missing columns: {missing}"
+            )
+
+        ylo, yhi = self.ylim
+        frames: list[pd.DataFrame] = []
+        for position, (index, row) in enumerate(data.iterrows()):
+            ca, mg, na_k, cl, hco3, so4 = (
+                value.item() if hasattr(value, "item") else value
+                for value in (row[column] for column in ions)
+            )
+            left_vals = [-na_k, -ca, -mg]
+            right_vals = [cl, hco3, so4]
+            base = index if isinstance(index, (int, np.integer)) else position
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "x": left_vals + right_vals + [left_vals[0]],
+                        "y": [2, 1, 0, 0, 1, 2, 2],
+                        "divider_x": [0.0, 0.0] + [np.nan] * 5,
+                        "divider_y": [ylo, yhi] + [np.nan] * 5,
+                    },
+                    index=[base + offset for offset in range(7)],
+                )
+            )
+        if not frames:
+            return pd.DataFrame(columns=["x", "y", "divider_x", "divider_y"])
+        return pd.concat(frames)

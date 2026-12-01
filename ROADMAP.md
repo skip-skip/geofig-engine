@@ -573,10 +573,11 @@ skips gated on pyproj/upstream extras; none from the warning policy).
 
 All ten legacy keys are first-class registry templates seeded to native
 `*_builder` functions. The eight factory keys return `TemplateRecipe`s and keep
-their legacy rendering byte-for-byte; `piper` / `stiff` return `SpecRecipe`s
-that build linked/composite specs directly and then share the normal
-renderer/legend/savedir path (`iterators` and `facet` remain unsupported for
-those two keys). No public key, factory, or shim was removed: `FigureTemplate`,
+their legacy rendering byte-for-byte; at this phase `piper` / `stiff` returned
+`SpecRecipe`s that built linked/composite specs directly and then shared the
+normal renderer/legend/savedir path (`iterators` and `facet` remain unsupported
+for those two keys). Phase 23 later migrated both to unified `TemplateRecipe`s.
+No public key, factory, or shim was removed: `FigureTemplate`,
 the scalar/spec-builder functions, and `legacy_adapter` remain compatibility
 surfaces, with `legacy_adapter` deprecated and removed no earlier than 1.0.0.
 WPs: native recipe builders (`18_4_wp1_native_recipe_builders`),
@@ -683,7 +684,8 @@ normalizes three grouped numeric source columns into canonical `x` / `y` / `z`
 fractions or percentages, so triaxis coords and renderers can consume canonical
 channels without domain-specific column names. Later work packages generalize
 the ternary coord/frame into `CoordTriaxis`, seed a standalone `triaxis`
-template, and build the unified recipe model. Target: next MINOR release
+template, build the unified recipe model, and finish the composite-template
+migration by moving Stiff onto a named vertex stat. Target: next MINOR release
 (v0.8.0).
 
 WP: `23_wp1_canonical_z_and_triaxis_stat` (complete),
@@ -697,6 +699,11 @@ objects, and a call-time-warning `SpecRecipe` wrapper removed no earlier than
 1.0.0), `23_wp5_piper_triaxis_migration` (complete; `piper_builder()` returns a
 unified `TemplateRecipe` with `StatTriaxisFractions` + `CoordTriaxis` triangle
 children and a `StatIonFractions` diamond child, identical rendered output and
-`build_piper_specs()` compatibility wrapper).
+`build_piper_specs()` compatibility wrapper), `23_wp6_stiff_declarative_migration`
+(complete; `stiff_builder()` returns a unified `TemplateRecipe` with a
+`StatStiffVertices` derived step and `settings_from_data()` hook; the one-row
+contract is declared and enforced by the shared metadata validator; rendered
+PNG matches the pre-WP golden; `build_stiff_specs()` / `plot_stiff()` remain
+compatibility wrappers).
 
 ---

@@ -307,13 +307,12 @@ Violations raise `ValueError`.
 
 ## Spec builders
 
-`piper` and `stiff` are inherently composite linked-axes figures. `piper`
-returns a unified `TemplateRecipe` with three `ChildPlan`s: the cation and anion
-triangles are ordinary `StatTriaxisFractions` + `CoordTriaxis` layers and the
+`piper` and `stiff` are inherently composite linked-axes figures. Both now
+return a unified `TemplateRecipe`: `piper` uses three `ChildPlan`s (the cation
+and anion triangles are `StatTriaxisFractions` + `CoordTriaxis` layers and the
 diamond consumes `StatIonFractions`' `dia_anion_pct` / `dia_cation_pct` outputs
-through a `CoordCartesian` child. `stiff` still returns the deprecated
-`SpecRecipe` wrapper (removed no earlier than 1.0.0), which `recipe_from`
-normalizes into a `TemplateRecipe` with a private `SpecPlan`. Both keys run
+through a `CoordCartesian` child), while `stiff` uses one `DerivedStep` with
+`StatStiffVertices` plus ordinary polygon and divider layers. Both keys run
 through the same unified `build_recipe_specs` path; the resulting
 [`FigureSpec`](core.md#layers--specs) objects then follow the normal
 renderer/legend/savedir path. These keys declare `capabilities.iterators =
@@ -338,7 +337,7 @@ The frame must contain the six ion columns (or the columns named by
 `left_tri` / `right_tri`). `mapping` may add visual channels such as `color`
 or `marker`.
 
-### `stiff_builder(mapping=None, settings=None, **_) -> SpecRecipe`
+### `stiff_builder(mapping=None, settings=None, **_) -> TemplateRecipe`
 
 | Flat `settings` key | Default | Description |
 | --- | --- | --- |
@@ -347,8 +346,16 @@ or `marker`.
 | `fontsize` | `None` | Generic font fallback; omitted by default. |
 
 The frame must be a **one-row** `pd.DataFrame` with columns `ca`, `mg`,
-`na_k`, `cl`, `hco3`, `so4` (values in meq/L). Missing columns or multiple rows
-raise `ValueError`.
+`na_k`, `cl`, `hco3`, `so4` (values in meq/L). The one-row rule is declared as
+`data_row_count={"exact": 1}` (and repeated on the ion data requirement), so a
+multi-row frame raises the shared data-contract `ValueError` before any
+template-specific work; missing ion columns also raise `ValueError`.
+
+`StatStiffVertices` derives the polygon/divider geometry. `settings_from_data()`
+then computes `xlim`, `ylim`, `tick_step`, `y_tick_labels`, and `secondary_y`
+from the row. Precedence is `template defaults < user settings < data-derived
+structural settings` for those structural keys; presentation keys (`title`,
+`figsize`, `fontsize`) always keep the user's value.
 
 ### `build_piper_specs(data, left_tri=("Ca", "Mg", "Na+K"), right_tri=("HCO3", "SO4", "Cl"), mapping=None, title="Piper Diagram", labels=None, axis_label_policy="parallel", fontsize=None, point_size=None)` (compatibility)
 
@@ -419,8 +426,9 @@ side-effect-free. Notable declarations:
 - `site_map` and `particle_overlay` publish auto-detection `candidates` for
   coordinate, group, label, boundary, image, class, and area columns.
 - `piper` exposes required data columns plus visual mapping fields
-  (`color`, `marker`, `size`, `alpha`) with `recipe="template"`; `stiff`
-  exposes required data columns and no misleading layer mappings. Both disable
+  (`color`, `marker`, `size`, `alpha`) with `recipe="template"`; `stiff` now
+  also reports `recipe="template"`, `complete=true`, and `data.row_count =
+  {"exact": 1}` while exposing no misleading layer mappings. Both disable
   iterator/facet capabilities.
 
 ### Mapping proxy catalog

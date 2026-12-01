@@ -11,6 +11,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pandas as pd
+
 import pytest
 
 import geofig_engine
@@ -32,6 +34,7 @@ from geofig_engine.engine.template_description import (
     TemplateDescription,
     mapping_field,
     template_metadata,
+    validate_data_contract,
     validate_template_description,
 )
 from geofig_engine.serialize.dashboard import ENGINE_VERSION
@@ -330,9 +333,30 @@ class TestDeclaredContracts:
         ]
 
         stiff = describe_template("stiff")["template"]
-        assert stiff["recipe"] == "spec"
+        assert stiff["recipe"] == "template"
+        assert stiff["complete"] is True
+        assert stiff["data"]["row_count"] == {"exact": 1}
         assert stiff["data"]["requirements"][0]["row_count"] == {"exact": 1}
         assert not stiff["mapping"]["fields"]
+
+    def test_shared_validator_enforces_declared_row_count(self):
+        from geofig_engine.engine.api import _declared_description, get_template
+
+        description = _declared_description(
+            "stiff", get_template("stiff")
+        )
+        assert description is not None
+        frame = pd.DataFrame({"ca": [1], "mg": [2], "na_k": [3],
+                              "cl": [4], "hco3": [5], "so4": [6]})
+        validate_data_contract(frame, description, key="stiff")
+        with pytest.raises(
+            ValueError, match="data.row_count requires exactly 1 row"
+        ):
+            validate_data_contract(
+                pd.concat([frame, frame], ignore_index=True),
+                description,
+                key="stiff",
+            )
 
 
 class TestRegistryIntegration:

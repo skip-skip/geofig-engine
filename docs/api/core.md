@@ -413,6 +413,7 @@ implement `compute(data: pd.DataFrame) -> pd.DataFrame`.
 | `StatRadar` | `radar` | `(shared_axes=True, x_col="x", y_col="y", color_col=None)` | Copies `x_col`/`y_col` into `x`/`y`, adds `x_label`, optionally sorts by `color_col`. |
 | `StatIonFractions` | `ion_fractions` | `(cations=((Ca,), (Mg,), (Na, K)), anions=((HCO3, CO3), (SO4,), (Cl,)))` | Sums slot groups per row, normalizes to fractions, and emits `cation_f0/f1/f2`, `anion_f0/f1/f2`, `dia_anion_pct`, `dia_cation_pct` (see note). |
 | `StatTriaxisFractions` | `triaxis_fractions` | `(columns, output=("x", "y", "z"), scale="fraction", zero_total="zero")` — `columns` holds exactly three slots (column name or sequence to sum); `scale` ∈ `fraction`/`percent`; `zero_total` ∈ `zero`/`nan` | Sums each of the three slot groups per row, normalizes by the row total, and emits only the three `output` columns. See note. |
+| `StatStiffVertices` | `stiff_vertices` | `(ions=("ca", "mg", "na_k", "cl", "hco3", "so4"), ylim=(-0.55, 2.5))` | Derives seven indexed polygon vertices per source row (`x` / `y`) plus two divider endpoints (`divider_x` / `divider_y`, remaining rows NaN) from six meq/L ion columns. See note. |
 
 **Notes:**
 
@@ -427,6 +428,10 @@ implement `compute(data: pd.DataFrame) -> pd.DataFrame`.
   raise `ValueError`. Grouped slots are summed before normalization.
 - `StatSum`/`StatPieLabels` require both `column` and `group` to exist before
   transforming.
+- `StatStiffVertices` takes exactly six ion columns in canonical order and emits
+  the closed Stiff ring (`-Na+K, -Ca, -Mg, Cl, HCO3, SO4, -Na+K` at y `2, 1, 0,
+  0, 1, 2, 2`). Missing columns raise `ValueError`; inputs must already be in
+  meq/L. Its JSON-safe `params` are `{"ions": [...], "ylim": [lo, hi]}`.
 
 ---
 

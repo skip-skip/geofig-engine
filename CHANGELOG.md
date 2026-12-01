@@ -51,6 +51,10 @@ than the next MAJOR** (>= 1.0.0).
   canonical key raises a `ValueError` naming the available qualified keys and
   proxies. Existing single-layer templates keep accepting their canonical keys
   unchanged.
+- **Stiff vertex stat** (Phase 23 WP6): `StatStiffVertices` derives the seven
+  closed Stiff polygon vertices (`x` / `y`) and two divider endpoints
+  (`divider_x` / `divider_y`) from six meq/L ion columns. Its JSON-safe `params`
+  (`ions` / `ylim`) round-trip through `stat_to_dict` / `stat_from_dict`.
 
 ### Changed
 
@@ -64,7 +68,8 @@ than the next MAJOR** (>= 1.0.0).
   `facet` errors now come from `TemplateDescription.capabilities` rather than
   `isinstance(recipe, SpecRecipe)`. `SpecRecipe` remains as a call-time
   `DeprecationWarning` compatibility wrapper (removed no earlier than 1.0.0);
-  `stiff` keeps returning it until WP6. Seeded template behavior is unchanged.
+  no seeded key now returns one. Seeded template rendering behavior is
+  unchanged.
 - **Piper migrated to generic triaxis child plans** (Phase 23 WP5):
   `piper_builder()` now returns a unified `TemplateRecipe` instead of the
   deprecated `SpecRecipe` wrapper. The two triangle children are ordinary
@@ -79,6 +84,19 @@ than the next MAJOR** (>= 1.0.0).
   settings. `piper` continues to reject `iterators` / `facet` from declared
   capabilities, and capability errors no longer mention `SpecRecipe` or
   v0.4.0.
+- **Stiff migrated to a declarative vertex stat** (Phase 23 WP6):
+  `stiff_builder()` now returns a unified `TemplateRecipe` with one
+  `StatStiffVertices` derived step and a `settings_from_data()` hook, so no
+  seeded template returns a live `SpecRecipe`. The spec data, limits, tick
+  labels, secondary-axis settings, and rendered PNG match the pre-WP golden;
+  `build_stiff_specs()` / `plot_stiff()` remain compatibility wrappers.
+  Structural settings (`xlim`, `ylim`, `tick_step`, `y_tick_labels`,
+  `secondary_y`) are data-derived and win over conflicting user values, while
+  `title` / `figsize` / `fontsize` stay user-wins. The one-row rule is declared
+  as `data_row_count={"exact": 1}` and enforced by the shared metadata
+  validator; `iterators` / `facet` remain rejected from declared capabilities.
+  `describe_template("stiff")` reports `recipe="template"` and
+  `complete=true`.
 
 ### Removed
 

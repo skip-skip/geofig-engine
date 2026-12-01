@@ -752,11 +752,12 @@ native `*_builder` callables. Every builder shape normalizes to the **unified**
 `TemplateRecipe` (`Recipe` is an alias) and runs through one
 `build_recipe_specs(recipe, BuildContext)` path; `piper` migrated directly to a
 `TemplateRecipe` with `derived` (`DerivedStep`) plus three `children`
-(`ChildPlan`) in Phase 23 WP5, and `stiff` still returns the deprecated
-`SpecRecipe` wrapper, adapted to a private `SpecPlan`, until WP6. The optional
-plan hooks `derived` (`DerivedStep`), `children` (`ChildPlan`), and
-`settings_from_data` cover derived columns, nested linked axes, and
-data-derived structural settings without a second public recipe type.
+(`ChildPlan`) in Phase 23 WP5, and `stiff` followed in WP6 with a single
+`StatStiffVertices` derived step and a `settings_from_data` hook. No seeded key
+returns a live `SpecRecipe`. The optional plan hooks `derived` (`DerivedStep`),
+`children` (`ChildPlan`), and `settings_from_data` cover derived columns,
+nested linked axes, and data-derived structural settings without a second
+public recipe type.
 Unsupported `iterators` / `facet` errors come from
 `TemplateDescription.capabilities`, not the recipe type.
 `FigureTemplate` factories and scalar/spec-builder functions remain supported
@@ -772,6 +773,12 @@ Unified recipe model (Phase 23 WP4, v0.8.0):
   `FigureTemplate`, and duck-typed recipes to `TemplateRecipe`.
 - `build_template_specs()` builds exactly one `BuildContext` and delegates to
   `build_recipe_specs()` once; there is no type branch on `SpecRecipe`.
+- Row-expanding derived steps replace the working frame with their published
+  columns; `settings_from_data()` may then add structural settings. Stiff uses
+  both: `StatStiffVertices` emits the polygon/divider rows and the hook derives
+  limits/ticks/labels, so user presentation settings win but data-derived
+  structural settings win over conflicting user values. Declared
+  `data_row_count` constraints are enforced by the shared metadata validator.
 - `SpecRecipe` warns at construction (`DeprecationWarning`) and is removed no
   earlier than geofig-engine 1.0.0.
 

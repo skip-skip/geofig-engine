@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -12,6 +14,7 @@ from geofig_engine.core.stat import (
     StatSum,
     StatPieLabels,
     StatRadar,
+    StatStiffVertices,
     StatTriaxisFractions,
 )
 
@@ -258,6 +261,92 @@ class TestStatTriaxisFractions:
 
     def test_compute_is_pure(self):
         stat = self._stat()
+        frame = self._frame()
+        snapshot = frame.copy(deep=True)
+        first = stat.compute(frame)
+        second = stat.compute(frame)
+        pd.testing.assert_frame_equal(first, second)
+        pd.testing.assert_frame_equal(frame, snapshot)
+
+
+class TestStatStiffVertices:
+    def _frame(self):
+        return pd.DataFrame({
+            "ca": [10.0],
+            "mg": [5.0],
+            "na_k": [8.0],
+            "cl": [12.0],
+            "hco3": [15.0],
+            "so4": [3.0],
+        })
+
+    def test_name_and_default_params_are_json_safe(self):
+        stat = StatStiffVertices()
+        assert stat.name == "stiff_vertices"
+        assert stat.ions == ("ca", "mg", "na_k", "cl", "hco3", "so4")
+        assert stat.ylim == (-0.55, 2.5)
+        assert stat.params["ions"] == ["ca", "mg", "na_k", "cl", "hco3", "so4"]
+        assert stat.params["ylim"] == [-0.55, 2.5]
+        json.dumps(stat.params, allow_nan=False)
+
+    def test_polygon_and_divider_coordinates_match_previous_builder(self):
+        out = StatStiffVertices().compute(self._frame())
+        assert list(out.columns) == ["x", "y", "divider_x", "divider_y"]
+        assert len(out) == 7
+        assert out["x"].tolist() == [-8, -10, -5, 12, 15, 3, -8]
+        assert out["y"].tolist() == [2, 1, 0, 0, 1, 2, 2]
+        assert out["divider_x"].dropna().tolist() == [0.0, 0.0]
+        assert out["divider_y"].dropna().tolist() == [-0.55, 2.5]
+
+    def test_custom_ion_names_and_ylim(self):
+        frame = self._frame().rename(columns={
+            "ca": "A", "mg": "B", "na_k": "C",
+            "cl": "D", "hco3": "E", "so4": "F",
+        })
+        stat = StatStiffVertices(
+            ions=("A", "B", "C", "D", "E", "F"), ylim=(-1.0, 3.0)
+        )
+        out = stat.compute(frame)
+        assert out["x"].tolist() == [-8, -10, -5, 12, 15, 3, -8]
+        assert out["divider_y"].dropna().tolist() == [-1.0, 3.0]
+
+    def test_index_follows_source_row(self):
+        frame = self._frame()
+        frame.index = pd.Index([4])
+        out = StatStiffVertices().compute(frame)
+        assert list(out.index) == list(range(4, 11))
+
+    def test_multiple_rows_expand_seven_vertices_each(self):
+        frame = pd.concat([self._frame(), self._frame()], ignore_index=True)
+        out = StatStiffVertices().compute(frame)
+        assert len(out) == 14
+        assert out["x"].tolist() == [-8, -10, -5, 12, 15, 3, -8] * 2
+
+    def test_empty_frame_has_derived_columns(self):
+        out = StatStiffVertices().compute(self._frame().iloc[0:0])
+        assert out.empty
+        assert list(out.columns) == ["x", "y", "divider_x", "divider_y"]
+
+    def test_missing_columns_raise(self):
+        frame = self._frame().drop(columns=["ca"])
+        with pytest.raises(ValueError, match=r"missing columns.*\['ca'\]"):
+            StatStiffVertices().compute(frame)
+
+    @pytest.mark.parametrize(
+        "kwargs, match",
+        [
+            ({"ions": ("a", "b")}, "exactly six"),
+            ({"ions": ("a", "b", "c", "d", "e", "")}, "non-empty"),
+            ({"ylim": (2.5, -0.55)}, "increasing pair"),
+            ({"ylim": (1.0, 1.0)}, "increasing pair"),
+        ],
+    )
+    def test_invalid_configuration_raises(self, kwargs, match):
+        with pytest.raises(ValueError, match=match):
+            StatStiffVertices(**kwargs)
+
+    def test_compute_is_pure(self):
+        stat = StatStiffVertices()
         frame = self._frame()
         snapshot = frame.copy(deep=True)
         first = stat.compute(frame)

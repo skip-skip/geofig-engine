@@ -610,6 +610,52 @@ def description_from_builder(
     return normalize_template_description(metadata, key=key)
 
 
+def validate_data_contract(
+    frame: Any,
+    description: TemplateDescription,
+    *,
+    key: str | None = None,
+) -> None:
+    """Enforce the row-count constraints declared by a template description.
+
+    The renderer-independent validator is shared by every registered template
+    key; it no-ops for descriptions that declare no row-count contract.
+    """
+    label = key or description.name
+    rows = len(frame)
+    constraints: list[tuple[str, Mapping[str, int | None]]] = []
+    if description.data_row_count:
+        constraints.append(("data.row_count", description.data_row_count))
+    for requirement in description.data_requirements:
+        if requirement.row_count:
+            constraints.append(
+                (
+                    f"data.requirements.{requirement.key}.row_count",
+                    requirement.row_count,
+                )
+            )
+
+    for path, declared in constraints:
+        exact = declared.get("exact")
+        minimum = declared.get("min")
+        maximum = declared.get("max")
+        if exact is not None and rows != exact:
+            raise ValueError(
+                f"Data contract violation for template '{label}': {path} "
+                f"requires exactly {exact} row(s); got {rows}"
+            )
+        if minimum is not None and rows < minimum:
+            raise ValueError(
+                f"Data contract violation for template '{label}': {path} "
+                f"requires at least {minimum} row(s); got {rows}"
+            )
+        if maximum is not None and rows > maximum:
+            raise ValueError(
+                f"Data contract violation for template '{label}': {path} "
+                f"requires at most {maximum} row(s); got {rows}"
+            )
+
+
 def _validate_descriptor(descriptor: Any, seam: str) -> None:
     required_keys = {
         "key",
