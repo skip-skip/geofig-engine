@@ -6,7 +6,7 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
-## [v0.8.1] - unreleased
+## [v0.8.1] - 2026-12-01
 
 ### Added
 

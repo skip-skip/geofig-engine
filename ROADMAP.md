@@ -717,7 +717,7 @@ Shipped in v0.8.0; the version bump and tag are a separate release commit.
 
 ---
 
-## 🚧 Phase 23.1 — Legend channel selection & render channel bindings (v0.8.1)
+## 🚧 Phase 23.1 — Legend channel selection & render channel bindings (shipped in v0.8.1)
 
 Charts whose template mappings bind non-positional channels (`marker`, `style`,
 `alpha`, `width`) to data columns fail in the legend path: a categorical
@@ -729,13 +729,12 @@ one legend extraction path used by the Matplotlib accumulator and the dashboard
 serializer, then makes the plot handlers consume the same resolved channel
 values. Target: PATCH release (v0.8.1).
 
-WP: `23_1_legend_channels` (implemented, review pending; `core.channels`
+WP: `23_1_legend_channels` (shipped in v0.8.1: `core.channels`
 marker/linestyle/alpha/width resolvers, renderer-free `core.legend` extraction
 with composite child traversal, optional `settings["legend"]` channel selection,
 alpha-aware handles, dashboard parity, and `legend.png` opt-out). WP:
-`23_2_render_channel_bindings` (implemented, review pending; handler-level
+`23_2_render_channel_bindings` (shipped in v0.8.1: handler-level
 column bindings for `alpha`, `width`, and `style` - per-element point/bar/box/
 violin/area/ribbon alpha, per-bar and per-box width, per-box linestyles, and
 per-segment `LineCollection` lines - plus precise single-artist `ValueError`s and
-the chart-failure matrix coverage). The version bump and tag are a separate
-release commit.
+the chart-failure matrix coverage).
