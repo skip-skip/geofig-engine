@@ -6,6 +6,43 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
+## [v0.8.1] - unreleased
+
+### Added
+
+- **Legend channel selection** (Phase 23.1): `FigureSpec.settings["legend"]` now
+  chooses which mapping groups appear — omitted / `None` / `True` keeps every
+  bound `color` / `marker` / `style` column, `False` / `[]` produces none, and a
+  channel name or ordered sequence selects those channels. `alpha`, `width`,
+  `size`, positional channels, and unknown names raise `ValueError`.
+  `LegendAccumulator(channels=…)`, `extract_legend(..., channels=…)`, and
+  `specs_to_dashboard_dict(legend=…)` override the per-spec setting.
+  `render_template(..., savedir=…)` skips `legend.png` only for an explicit
+  opt-out; templates without legend mappings still write the empty legend.
+- **Shared visual-channel resolvers** (Phase 23.1): new renderer-free
+  `geofig_engine.core.channels` exposes `MARKER_STYLES`, `LINESTYLES`,
+  `resolve_marker_values`, `resolve_style_values`, `resolve_alpha_values`, and
+  `resolve_width_values`, so plot handlers and legends share one glyph table and
+  one validation rule.
+- **Renderer-free legend model** (Phase 23.1): new `geofig_engine.core.legend`
+  holds the canonical `LegendEntry` / `LegendGroup`, `LEGEND_CHANNELS`,
+  `resolve_legend_channels`, `iter_specs_with_children`, the group merge, and
+  `extract_legend_groups(spec, *, channels, resolve_color)`. The matplotlib
+  accumulator and the dashboard serializer both delegate to it.
+
+### Fixed
+
+- **Legend glyphs for column-bound channels** (Phase 23.1): a categorical or
+  numeric `marker` column now yields resolved glyphs in `LegendEntry.marker`, and
+  a categorical `style` column yields resolved linestyles, so raw category
+  labels no longer reach `Line2D`. `LegendEntry.alpha` reflects the layer's
+  `alpha` channel (constant or per-row) and the handles are drawn with it.
+- **Composite legends** (Phase 23.1): `LegendAccumulator.add_from_spec` and
+  `extract_legend` walk a spec's depth-1 children, so `piper` produces populated,
+  deduped groups from its three child triangles; a composite parent's selection
+  governs its children. A channel no contributing geom declares (for example
+  `bivariate` + `style`) no longer produces a phantom group.
+
 ## [v0.8.0] - 2026-12-01
 
 ### Added

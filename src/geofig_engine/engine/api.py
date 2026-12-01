@@ -38,6 +38,7 @@ from geofig_engine.core.coord import Coord, CoordCartesian
 from geofig_engine.core.facet import Facet
 from geofig_engine.core.iterator import DimensionIterator
 from geofig_engine.core.layer import Layer
+from geofig_engine.core.legend import resolve_legend_channels
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.engine.entry import render_template_legacy
 from geofig_engine.engine.generator import build_recipe_specs
@@ -847,6 +848,9 @@ def render_template(
     for spec in specs:
         accumulator.add_from_spec(spec)
     legend_fig = renderer.render_legend(accumulator)
+    include_legend = not specs or any(
+        resolve_legend_channels(spec.settings.get("legend")) for spec in specs
+    )
 
     # Optional persistence — legacy naming + legend.png
     if savedir is not None:
@@ -860,7 +864,8 @@ def render_template(
             filename = "_".join(parts) + ".png"
             fig.savefig(str(save_dir / filename))
             fig.clf()
-        legend_fig.savefig(str(save_dir / "legend.png"))
-        legend_fig.clf()
+        if include_legend:
+            legend_fig.savefig(str(save_dir / "legend.png"))
+            legend_fig.clf()
 
     return figures

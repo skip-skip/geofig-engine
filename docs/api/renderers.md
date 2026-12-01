@@ -95,11 +95,33 @@ figures[0].show()   # render_template returns list[Figure] (no specs/legend)
 
 Legend construction is separate from plotting: it inspects a resolved spec's
 visual mapping (`color`/`marker`/`style` and `subgroup` channels) and builds
-per-column groups of entries.
+per-column groups of entries. The data model and extraction walk live in
+[`geofig_engine.core.legend`](core.md#legend); the renderer re-exports them and
+injects its colour resolver.
 
 ### `VISUAL_CHANNELS`
 
-`("color", "marker", "style")` — the channels observed by the legend.
+`("color", "marker", "style")` — kept for backwards compatibility; identical to
+`LEGEND_CHANNELS`.
+
+### Selected legend channels
+
+`FigureSpec.settings["legend"]` chooses which mapping groups appear:
+
+| Value | Groups produced |
+| --- | --- |
+| omitted / `None` / `True` | every bound `color`, `marker`, `style` column |
+| `"color"` | that channel only |
+| `["marker", "color"]` | those channels only, in the listed order |
+| `False` / `[]` | none |
+| `"alpha"`, `"width"`, `"size"`, `"x"`, `"y"`, unknown name | `ValueError` |
+| duplicate names | deduped, first occurrence wins |
+
+`alpha` decorates entries (it is copied to `LegendEntry.alpha` and applied to
+the handles) and never forms a group; `width` has no legend representation.
+Explicit API arguments (`LegendAccumulator(channels=...)`,
+`extract_legend(..., channels=...)`, `specs_to_dashboard_dict(legend=...)`)
+override the per-spec setting.
 
 ### `LegendEntry` (frozen dataclass)
 
@@ -150,7 +172,8 @@ Collects legend data incrementally as specs are built/rendered.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `add_from_spec` | `add_from_spec(spec: FigureSpec)` | Scans `spec.layers` visual mappings for color/marker/style series, dedupes per column, and merges entries into groups. |
+| `__init__` | `LegendAccumulator(channels=None)` | Optional explicit channel selection overriding each spec's `settings["legend"]`. |
+| `add_from_spec` | `add_from_spec(spec: FigureSpec)` | Scans `spec` and its depth-1 children for color/marker/style series, resolves glyphs/linestyles through `core.channels`, copies `alpha`, dedupes per column, and merges entries into groups. |
 | `groups` | property | `list[LegendGroup]` in insertion order. |
 | `clear` | `clear()` | Resets the accumulator. |
 
@@ -158,8 +181,8 @@ Collects legend data incrementally as specs are built/rendered.
 
 `render_legend_figure(legend_data: LegendAccumulator, figsize=(6, 4), fontsize=9) -> plt.Figure`
 — renders one legend column per group. Group headers are bold; subgroup
-headers are semibold and slightly smaller. Returns a small empty figure when
-there are no groups.
+headers are semibold and slightly smaller; line and marker handles use the
+entry's `alpha`. Returns a small empty figure when there are no groups.
 
 ---
 

@@ -397,6 +397,40 @@ class TestSavedir:
         pngs = sorted(p.name for p in tmp_path.glob("*.png"))
         assert pngs == ["001.png", "legend.png"]
 
+    def test_savedir_selection_still_writes_legend(self, tmp_path):
+        figures = render_template(
+            data=make_df(),
+            template=bivariate(mapping={"x": "x", "y": "y", "color": "group"}),
+            settings={"legend": ["color"]},
+            savedir=tmp_path,
+        )
+        assert len(figures) == 1
+        pngs = sorted(p.name for p in tmp_path.glob("*.png"))
+        assert pngs == ["001.png", "legend.png"]
+
+    @pytest.mark.parametrize("legend", [False, []])
+    def test_savedir_skips_legend_on_explicit_opt_out(self, tmp_path, legend):
+        figures = render_template(
+            data=make_df(),
+            template=bivariate(mapping={"x": "x", "y": "y", "color": "group"}),
+            settings={"legend": legend},
+            savedir=tmp_path,
+        )
+        assert len(figures) == 1
+        pngs = sorted(p.name for p in tmp_path.glob("*.png"))
+        assert pngs == ["001.png"]
+
+    def test_savedir_keeps_empty_legend_without_mappings(self, tmp_path):
+        figures = render_template(
+            data=make_df(),
+            template=bivariate(mapping={"x": "x", "y": "y"}),
+            savedir=tmp_path,
+        )
+        assert len(figures) == 1
+        pngs = sorted(p.name for p in tmp_path.glob("*.png"))
+        assert pngs == ["001.png", "legend.png"]
+
+
 
 class TestFacet:
     """Facet = panels within one figure (Phase 18.1 contract)."""

@@ -1,52 +1,30 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Sequence
 
 import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 import matplotlib.pyplot as plt
 
+from geofig_engine.core.legend import (
+    LEGEND_CHANNELS,
+    LegendEntry,
+    LegendGroup,
+    extract_legend_groups,
+    iter_specs_with_children,
+    merge_legend_groups,
+    resolve_legend_channels,
+)
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.io.markers import DEFAULT_MARKERS, DEFAULT_PALETTE, gen_markers, gen_markers_series
 from geofig_engine.renderers.matplotlib.util import resolve_color_series
 
 
-VISUAL_CHANNELS = ("color", "marker", "style")
-
-
-@dataclass(frozen=True)
-class LegendEntry:
-    label: str
-    marker: str = "o"
-    color: str = "#888888"
-    linestyle: str = "-"
-    alpha: float = 1.0
-    subgroup: str | None = None
-
-
-@dataclass(frozen=True)
-class LegendGroup:
-    column: str
-    entries: list[LegendEntry] = field(default_factory=list)
-
-    def set_order(self, labels: list[str]) -> LegendGroup:
-        order_map = {lbl: i for i, lbl in enumerate(labels)}
-        sorted_entries = sorted(
-            self.entries,
-            key=lambda e: order_map.get(e.label, len(order_map)),
-        )
-        return LegendGroup(column=self.column, entries=sorted_entries)
-
-    def filter_entries(self, keep_labels: set[str] | None = None, drop_labels: set[str] | None = None) -> LegendGroup:
-        entries = self.entries
-        if keep_labels is not None:
-            entries = [e for e in entries if e.label in keep_labels]
-        if drop_labels is not None:
-            entries = [e for e in entries if e.label not in drop_labels]
-        return LegendGroup(column=self.column, entries=entries)
+#: Backwards-compatible alias; the legend channels are declared in
+#: :mod:`geofig_engine.core.legend`.
+VISUAL_CHANNELS = LEGEND_CHANNELS
 
 
 def build_dimension_legend(
@@ -93,85 +71,27 @@ def build_dimension_legend(
 
 
 class LegendAccumulator:
-    def __init__(self) -> None:
+    def __init__(self, channels: bool | str | Sequence[str] | None = None) -> None:
         self._groups: dict[str, LegendGroup] = {}
+        self._channels = (
+            None if channels is None else resolve_legend_channels(channels)
+        )
 
     def add_from_spec(self, spec: FigureSpec) -> None:
-        for layer_spec in spec.layers:
-            col_to_channels: dict[str, dict[str, pd.Series]] = {}
-            for channel in VISUAL_CHANNELS:
-                val = layer_spec.visual_mapping.get(channel)
-                if val is not None and isinstance(val, pd.Series) and val.name:
-                    col = val.name
-                    if col not in col_to_channels:
-                        col_to_channels[col] = {}
-                    col_to_channels[col][channel] = val
-
-            if not col_to_channels:
-                continue
-
-            subgroup_series: pd.Series | None = None
-            sg_val = layer_spec.visual_mapping.get("subgroup")
-            if sg_val is not None and isinstance(sg_val, pd.Series):
-                subgroup_series = sg_val
-
-            for col, channels in col_to_channels.items():
-                if col in spec.data.columns:
-                    raw_col = spec.data[col]
-                else:
-                    raw_col = next(iter(channels.values()))
-                entries: list[LegendEntry] = []
-                seen: set[Any] = set()
-
-                resolved_channels: dict[str, pd.Series | Any] = {}
-                for ch_name, ch_series in channels.items():
-                    if ch_name == "color":
-                        resolved_channels[ch_name] = resolve_color_series(ch_series)
-                    else:
-                        resolved_channels[ch_name] = ch_series
-
-                for i in range(len(raw_col)):
-                    raw_val = raw_col.iloc[i]
-                    if pd.isna(raw_val) or raw_val in seen:
-                        continue
-                    seen.add(raw_val)
-
-                    marker: str = "o"
-                    color: str = "#888888"
-                    linestyle: str = "-"
-                    subgroup: str | None = None
-
-                    for ch_name, resolved in resolved_channels.items():
-                        vis_val = resolved.iloc[i] if isinstance(resolved, pd.Series) else resolved
-                        if ch_name == "color":
-                            color = vis_val
-                        elif ch_name == "marker":
-                            marker = vis_val
-                        elif ch_name == "style":
-                            linestyle = vis_val
-
-                    if subgroup_series is not None:
-                        sg = subgroup_series.iloc[i]
-                        subgroup = str(sg) if pd.notna(sg) else None
-
-                    entries.append(LegendEntry(
-                        label=str(raw_val),
-                        marker=marker,
-                        color=color,
-                        linestyle=linestyle,
-                        subgroup=subgroup,
-                    ))
-
-                existing = self._groups.get(col)
-                if existing is not None:
-                    seen_labels = {e.label for e in existing.entries}
-                    new_entries = [e for e in entries if e.label not in seen_labels]
-                    if new_entries:
-                        self._groups[col] = LegendGroup(
-                            col, list(existing.entries) + new_entries
-                        )
-                else:
-                    self._groups[col] = LegendGroup(col, entries)
+        selection = (
+            self._channels
+            if self._channels is not None
+            else resolve_legend_channels(spec.settings.get("legend"))
+        )
+        for current in iter_specs_with_children([spec]):
+            merge_legend_groups(
+                self._groups,
+                extract_legend_groups(
+                    current,
+                    channels=selection,
+                    resolve_color=resolve_color_series,
+                ),
+            )
 
     @property
     def groups(self) -> list[LegendGroup]:
@@ -190,6 +110,7 @@ def _make_handle(entry: LegendEntry) -> Line2D:
             marker=entry.marker or "",
             markersize=6,
             linewidth=2,
+            alpha=entry.alpha,
         )
     return Line2D(
         [0], [0],
@@ -197,6 +118,7 @@ def _make_handle(entry: LegendEntry) -> Line2D:
         color=entry.color,
         linestyle="none",
         markersize=8,
+        alpha=entry.alpha,
     )
 
 

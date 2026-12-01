@@ -18,7 +18,7 @@ import json
 import math
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime, time
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -401,7 +401,7 @@ def _figure_payload(
     position: int,
     legend_groups: list[Any],
     *,
-    legend: bool,
+    include_legend: bool,
 ) -> dict[str, Any]:
     prefix = f"figures[{position}]"
     figure_id = _make_id(
@@ -428,7 +428,7 @@ def _figure_payload(
         "data": store.to_payload(),
         "children": children,
     }
-    if legend:
+    if include_legend:
         payload["legend"] = _normalize(
             [asdict(group) for group in legend_groups], f"{prefix}.legend"
         )
@@ -447,14 +447,32 @@ def _revision(figures: list[dict[str, Any]]) -> int:
 def specs_to_dashboard_dict(
     specs: Iterable[FigureSpec],
     *,
-    legend: bool = True,
+    legend: bool | str | Sequence[str] | None = True,
     strict: bool = True,
 ) -> dict[str, Any]:
-    """Project resolved specs into a versioned browser-safe snapshot dict."""
+    """Project resolved specs into a versioned browser-safe snapshot dict.
+
+    ``legend`` accepts ``True`` / ``None`` (include the block, channels from
+    each spec's ``settings["legend"]``), ``False`` (omit the block), or a
+    channel name / sequence of names overriding the per-spec selection.
+    """
     spec_list = list(specs)
-    legend_groups = extract_legend(spec_list) if legend else []
+    if legend is None or legend is True:
+        include_legend = True
+        selection: bool | str | Sequence[str] | None = None
+    elif legend is False:
+        include_legend = False
+        selection = ()
+    else:
+        include_legend = True
+        selection = legend
+    legend_groups = (
+        extract_legend(spec_list, channels=selection) if include_legend else []
+    )
     figures = [
-        _figure_payload(spec, position, legend_groups, legend=legend)
+        _figure_payload(
+            spec, position, legend_groups, include_legend=include_legend
+        )
         for position, spec in enumerate(spec_list)
     ]
     payload = {
@@ -472,7 +490,7 @@ def specs_to_dashboard_dict(
 def specs_to_dashboard_json(
     specs: Iterable[FigureSpec],
     *,
-    legend: bool = True,
+    legend: bool | str | Sequence[str] | None = True,
     strict: bool = True,
 ) -> str:
     """Serialize a dashboard snapshot with deterministic compact JSON."""

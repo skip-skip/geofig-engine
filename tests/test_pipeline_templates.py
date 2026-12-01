@@ -27,6 +27,7 @@ from geofig_engine import (
     register_template,
     render_template,
 )
+from geofig_engine.core.channels import LINESTYLES, MARKER_STYLES
 from geofig_engine.core.coord import CoordPolar, CoordTriaxis
 from geofig_engine.core.geom import Geom, GeomPoint
 from geofig_engine.core.layer import Layer
@@ -34,6 +35,10 @@ from geofig_engine.core.spec import FigureSpec
 from geofig_engine.core.stat import StatIdentity, StatTriaxisFractions
 from geofig_engine.engine.api import SpecRecipe, TemplateRecipe, recipe_from
 from geofig_engine.engine.template_description import mapping_field, template_metadata
+from geofig_engine.renderers.matplotlib.legend import (
+    LegendAccumulator,
+    render_legend_figure,
+)
 from geofig_engine.serialize.converters import figure_spec_to_dict
 from geofig_engine.templates import (
     anp_agp,
@@ -867,3 +872,94 @@ class TestLayerScopedMappingBinding:
             ([5.0, 6.0], [7.0, 8.0]),
         ]
         assert self._visuals(proxied) == self._visuals(qualified)
+
+
+def _legend_groups(specs):
+    accumulator = LegendAccumulator()
+    for spec in specs:
+        accumulator.add_from_spec(spec)
+    return accumulator
+
+
+class TestTemplateLegends:
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "bivariate",
+            "timeseries",
+            "isotope",
+            "npr_nnp",
+            "anp_agp",
+            "nagph_nag",
+        ],
+    )
+    def test_marker_mapping_yields_resolved_glyphs(self, key):
+        specs = build_template_specs(
+            make_df(), key, mapping={"x": "x", "y": "y", "marker": "group"}
+        )
+        accumulator = _legend_groups(specs)
+
+        assert [g.column for g in accumulator.groups] == ["group"]
+        assert [e.marker for e in accumulator.groups[0].entries] == [
+            MARKER_STYLES[0],
+            MARKER_STYLES[1],
+        ]
+        # Raw category labels ("A"/"B") would raise inside Line2D.
+        render_legend_figure(accumulator)
+
+    def test_bivariate_style_channel_produces_no_group(self):
+        specs = build_template_specs(
+            make_df(), "bivariate", mapping={"x": "x", "y": "y", "style": "group"}
+        )
+        assert _legend_groups(specs).groups == []
+
+    def test_timeseries_style_channel_yields_linestyles(self):
+        specs = build_template_specs(
+            make_df(), "timeseries", mapping={"x": "x", "y": "y", "style": "group"}
+        )
+        accumulator = _legend_groups(specs)
+
+        assert [g.column for g in accumulator.groups] == ["group"]
+        assert [e.linestyle for e in accumulator.groups[0].entries] == [
+            LINESTYLES[0],
+            LINESTYLES[1],
+        ]
+        render_legend_figure(accumulator)
+
+    def test_bivariate_selection_limits_groups(self):
+        specs = build_template_specs(
+            make_df(),
+            "bivariate",
+            mapping={"x": "x", "y": "y", "color": "group", "marker": "cat"},
+            settings={"legend": ["marker"]},
+        )
+        accumulator = _legend_groups(specs)
+        assert [g.column for g in accumulator.groups] == ["cat"]
+
+    def test_piper_marker_groups_come_from_children(self):
+        specs = build_template_specs(
+            make_piper_df(),
+            "piper",
+            mapping={"color": "group", "marker": "group"},
+        )
+        accumulator = _legend_groups(specs)
+
+        assert [g.column for g in accumulator.groups] == ["group"]
+        assert [e.label for e in accumulator.groups[0].entries] == ["A", "B"]
+        assert [e.marker for e in accumulator.groups[0].entries] == [
+            MARKER_STYLES[0],
+            MARKER_STYLES[1],
+        ]
+        render_legend_figure(accumulator)
+
+    def test_piper_parent_selection_governs_children(self):
+        specs = build_template_specs(
+            make_piper_df(),
+            "piper",
+            mapping={"color": "group", "marker": "group"},
+            settings={"legend": ["color"]},
+        )
+        accumulator = _legend_groups(specs)
+
+        assert [g.column for g in accumulator.groups] == ["group"]
+        assert {e.marker for e in accumulator.groups[0].entries} == {"o"}

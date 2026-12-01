@@ -114,9 +114,21 @@ envelope:
 | `revision` | Integer derived from the figure payloads; changes when the snapshot content changes. |
 | `figures` | One record per spec, in spec order. |
 
-`legend=False` omits the per-figure legend payload. `strict=True` (default)
-validates the finished envelope; `json.loads(specs_to_dashboard_json(...))`
-equals `specs_to_dashboard_dict(...)`.
+`legend` accepts `True` / `None` (include the per-figure block and take the
+channels from each spec's `settings["legend"]`), `False` (omit the key), or a
+channel name / sequence of names overriding the per-spec selection.
+`strict=True` (default) validates the finished envelope;
+`json.loads(specs_to_dashboard_json(...))` equals
+`specs_to_dashboard_dict(...)`.
+
+The legend block is built by
+`geofig_engine.serialize._legend.extract_legend`, the same
+[`core.legend`](core.md#legend) path the Matplotlib accumulator uses, so marker
+glyphs, linestyles, alpha, and composite (`piper`) child groups match the
+renderer exactly. Colour values resolve through the serializer's CSS /
+`DEFAULT_PALETTE` rules rather than matplotlib's palette. Schema and
+`schema_version` are unchanged; `definition.settings` simply carries the
+optional `legend` key.
 
 ### Definition vs columnar data
 

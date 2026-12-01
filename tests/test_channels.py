@@ -1,0 +1,148 @@
+"""Shared visual-channel resolvers used by plot handlers and the legend."""
+
+import math
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from geofig_engine.core.channels import (
+    LINESTYLES,
+    MARKER_STYLES,
+    resolve_alpha_values,
+    resolve_marker_values,
+    resolve_style_values,
+    resolve_width_values,
+)
+from geofig_engine.renderers.matplotlib.util import resolve_marker_series
+
+
+class TestResolveMarkerValues:
+    def test_none_passes_through(self):
+        assert resolve_marker_values(None) is None
+
+    def test_string_passes_through(self):
+        assert resolve_marker_values("^") == "^"
+
+    def test_single_valid_glyph_passes_through(self):
+        series = pd.Series(["s", "s"], name="marker")
+        result = resolve_marker_values(series)
+        assert list(result) == ["s", "s"]
+
+    def test_categorical_values_map_in_first_occurrence_order(self):
+        series = pd.Series(["well", "spring", "well"], name="type")
+        result = resolve_marker_values(series)
+        assert list(result) == [MARKER_STYLES[0], MARKER_STYLES[1], MARKER_STYLES[0]]
+
+    def test_numeric_values_map_to_glyphs(self):
+        series = pd.Series([1, 2, 1], name="cls")
+        result = resolve_marker_values(series)
+        assert list(result) == [MARKER_STYLES[0], MARKER_STYLES[1], MARKER_STYLES[0]]
+
+    def test_values_cycle_when_more_than_glyphs(self):
+        values = [f"v{i}" for i in range(len(MARKER_STYLES) + 1)]
+        result = resolve_marker_values(pd.Series(values))
+        assert list(result)[-1] == MARKER_STYLES[0]
+
+    def test_missing_values_stay_missing(self):
+        result = resolve_marker_values(pd.Series(["A", None, "B"]))
+        assert result.iloc[0] == MARKER_STYLES[0]
+        assert pd.isna(result.iloc[1])
+        assert result.iloc[2] == MARKER_STYLES[1]
+
+    def test_renderer_helper_delegates(self):
+        series = pd.Series(["well", "spring", "well"], name="type")
+        assert list(resolve_marker_series(series)) == list(
+            resolve_marker_values(series)
+        )
+        assert resolve_marker_series("o") == "o"
+        assert resolve_marker_series(None) is None
+
+
+class TestResolveStyleValues:
+    def test_none_passes_through(self):
+        assert resolve_style_values(None) is None
+
+    def test_string_passes_through(self):
+        assert resolve_style_values("--") == "--"
+
+    def test_single_valid_linestyle_passes_through(self):
+        assert list(resolve_style_values(pd.Series([":", ":"]))) == [":", ":"]
+
+    def test_categorical_values_map_to_linestyles(self):
+        series = pd.Series(["obs", "model", "obs"], name="kind")
+        result = resolve_style_values(series)
+        assert list(result) == [LINESTYLES[0], LINESTYLES[1], LINESTYLES[0]]
+
+    def test_values_cycle(self):
+        values = [f"v{i}" for i in range(len(LINESTYLES) + 1)]
+        result = resolve_style_values(pd.Series(values))
+        assert list(result)[-1] == LINESTYLES[0]
+
+    def test_raw_category_never_passes_through(self):
+        result = resolve_style_values(pd.Series(["A", "B"]))
+        assert set(result) <= set(LINESTYLES)
+
+
+class TestResolveAlphaValues:
+    def test_none_passes_through(self):
+        assert resolve_alpha_values(None) is None
+
+    def test_scalar_passes_through(self):
+        assert resolve_alpha_values(0.4) == pytest.approx(0.4)
+
+    def test_scalar_nan_becomes_opaque(self):
+        assert resolve_alpha_values(float("nan")) == 1.0
+
+    def test_series_missing_values_become_opaque(self):
+        result = resolve_alpha_values(pd.Series([0.25, None]))
+        assert list(result) == [0.25, 1.0]
+
+    def test_out_of_range_raises(self):
+        with pytest.raises(ValueError, match="between 0 and 1"):
+            resolve_alpha_values(pd.Series([0.5, 1.5]))
+
+    def test_non_numeric_raises(self):
+        with pytest.raises(ValueError, match="alpha"):
+            resolve_alpha_values(pd.Series(["opaque"]))
+
+
+class TestResolveWidthValues:
+    def test_none_passes_through(self):
+        assert resolve_width_values(None) is None
+
+    def test_scalar_passes_through(self):
+        assert resolve_width_values(2) == pytest.approx(2.0)
+
+    def test_scalar_nan_is_left_to_caller(self):
+        assert math.isnan(resolve_width_values(float("nan")))
+
+    def test_series_keeps_nan(self):
+        result = resolve_width_values(pd.Series([1.0, None]))
+        assert result.iloc[0] == 1.0
+        assert pd.isna(result.iloc[1])
+
+    def test_negative_raises(self):
+        with pytest.raises(ValueError, match="non-negative"):
+            resolve_width_values(pd.Series([1.0, -2.0]))
+
+    def test_non_numeric_raises(self):
+        with pytest.raises(ValueError, match="width"):
+            resolve_width_values("thick")
+
+
+class TestCoreModulesAreRendererFree:
+    @pytest.mark.parametrize(
+        "module_name",
+        ["geofig_engine.core.channels", "geofig_engine.core.legend"],
+    )
+    def test_no_renderer_or_matplotlib_import(self, module_name):
+        module = __import__(module_name, fromlist=["__file__"])
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        imports = [
+            line.strip()
+            for line in source.splitlines()
+            if line.strip().startswith(("import ", "from "))
+        ]
+        assert not any("matplotlib" in line for line in imports)
+        assert not any("geofig_engine.renderers" in line for line in imports)

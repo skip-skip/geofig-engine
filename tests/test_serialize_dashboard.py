@@ -22,7 +22,7 @@ from geofig_engine import specs_to_dashboard_dict as root_specs_to_dict
 from geofig_engine import specs_to_dashboard_json as root_specs_to_json
 from geofig_engine.core.coord import CoordPolar
 from geofig_engine.core.facet import FacetWrap
-from geofig_engine.core.geom import GeomLine
+from geofig_engine.core.geom import Geom, GeomLine
 from geofig_engine.core.iterator import DimensionIterator
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
@@ -394,3 +394,182 @@ class TestDashboardNoUpstreamImports:
             "from geochemmodel",
         ):
             assert banned not in sources
+
+
+def _make_channel_spec(settings=None):
+    frame = pd.DataFrame({
+        "x": [1.0, 2.0, 3.0],
+        "y": [1.0, 2.0, 3.0],
+        "site": ["u", "v", "u"],
+        "type": ["A", "B", "A"],
+        "kind": ["obs", "model", "obs"],
+        "conf": [0.5, 0.6, 0.5],
+    })
+    geom = Geom(
+        name="test",
+        required_channels=("x", "y"),
+        optional_channels=("color", "marker", "style", "alpha"),
+    )
+    return FigureSpec(
+        data=frame,
+        mappings={},
+        settings=dict(settings or {}),
+        context={},
+        template_name="channels",
+        layers=[
+            LayerSpec(
+                geom=geom,
+                stat=StatIdentity(),
+                visual_mapping={
+                    "x": frame["x"],
+                    "y": frame["y"],
+                    "color": pd.Series(["red", "blue", "red"], name="site"),
+                    "marker": pd.Series(["A", "B", "A"], name="type"),
+                    "style": pd.Series(["obs", "model", "obs"], name="kind"),
+                    "alpha": pd.Series([0.5, 0.6, 0.5], name="conf"),
+                },
+            ),
+        ],
+    )
+
+
+def _accumulator_groups(specs):
+    accumulator = LegendAccumulator()
+    for spec in specs:
+        accumulator.add_from_spec(spec)
+    return [dataclasses.asdict(group) for group in accumulator.groups]
+
+
+class TestDashboardLegendSelection:
+    def test_default_matches_accumulator_for_marker_style_alpha(self):
+        spec = _make_channel_spec()
+        payload = specs_to_dashboard_dict([spec])
+
+        assert payload["figures"][0]["legend"] == _accumulator_groups([spec])
+        groups = payload["figures"][0]["legend"]
+        assert [group["column"] for group in groups] == ["site", "type", "kind"]
+        assert [entry["marker"] for entry in groups[1]["entries"]] == ["o", "s"]
+        assert [entry["linestyle"] for entry in groups[2]["entries"]] == [
+            "-",
+            "--",
+        ]
+        assert [entry["alpha"] for entry in groups[0]["entries"]] == [0.5, 0.6]
+
+    def test_explicit_selection_argument(self):
+        spec = _make_channel_spec()
+        payload = specs_to_dashboard_dict([spec], legend=["marker", "color"])
+        assert [g["column"] for g in payload["figures"][0]["legend"]] == [
+            "type",
+            "site",
+        ]
+
+        single = specs_to_dashboard_dict([spec], legend="style")
+        assert [g["column"] for g in single["figures"][0]["legend"]] == ["kind"]
+
+    def test_per_spec_settings_selection_is_honoured(self):
+        spec = _make_channel_spec({"legend": ["color", "marker"]})
+        payload = specs_to_dashboard_dict([spec])
+        assert [g["column"] for g in payload["figures"][0]["legend"]] == [
+            "site",
+            "type",
+        ]
+
+    def test_explicit_argument_overrides_spec_settings(self):
+        spec = _make_channel_spec({"legend": ["color"]})
+        payload = specs_to_dashboard_dict([spec], legend=["marker"])
+        assert [g["column"] for g in payload["figures"][0]["legend"]] == ["type"]
+
+    def test_legend_false_omits_key(self):
+        spec = _make_channel_spec()
+        payload = specs_to_dashboard_dict([spec], legend=False)
+        assert "legend" not in payload["figures"][0]
+
+    def test_legend_none_behaves_like_true(self):
+        spec = _make_channel_spec({"legend": ["color"]})
+        payload = specs_to_dashboard_dict([spec], legend=None)
+        assert [g["column"] for g in payload["figures"][0]["legend"]] == ["site"]
+
+    def test_spec_opt_out_yields_empty_block(self):
+        spec = _make_channel_spec({"legend": False})
+        payload = specs_to_dashboard_dict([spec])
+        assert payload["figures"][0]["legend"] == []
+
+    def test_schema_and_strict_json_are_unchanged(self):
+        spec = _make_channel_spec()
+        payload = specs_to_dashboard_dict([spec])
+        assert payload["schema"] == DASHBOARD_SCHEMA
+        assert payload["schema_version"] == DASHBOARD_SCHEMA_VERSION
+        validate_dashboard_payload(payload)
+
+        text = specs_to_dashboard_json([spec])
+        decoded = json.loads(text)
+        assert decoded["figures"][0]["legend"] == payload["figures"][0]["legend"]
+
+    def test_invalid_selection_raises(self):
+        spec = _make_channel_spec()
+        with pytest.raises(ValueError, match="color"):
+            specs_to_dashboard_dict([spec], legend="alpha")
+
+
+class TestDashboardLegendChildren:
+    def _child(self, labels):
+        frame = pd.DataFrame({
+            "x": [1.0, 2.0],
+            "y": [1.0, 2.0],
+            "site": labels,
+        })
+        return FigureSpec(
+            data=frame,
+            mappings={},
+            settings={},
+            context={},
+            template_name="child",
+            layers=[
+                LayerSpec(
+                    geom=GeomLine(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": frame["x"],
+                        "y": frame["y"],
+                        "color": frame["site"],
+                    },
+                ),
+            ],
+        )
+
+    def _parent(self, settings=None):
+        return FigureSpec(
+            data=pd.DataFrame({"x": [1.0], "y": [1.0]}),
+            mappings={},
+            settings=dict(settings or {}),
+            context={},
+            template_name="parent",
+            children=(
+                self._child(["red", "blue"]),
+                self._child(["red", "green"]),
+            ),
+        )
+
+    def test_composite_groups_are_included_and_match_renderer(self):
+        parent = self._parent()
+        payload = specs_to_dashboard_dict([parent])
+        groups = payload["figures"][0]["legend"]
+
+        assert groups == _accumulator_groups([parent])
+        assert [g["column"] for g in groups] == ["site"]
+        assert [e["label"] for e in groups[0]["entries"]] == [
+            "red",
+            "blue",
+            "green",
+        ]
+
+
+    def test_parent_selection_governs_children(self):
+        parent = self._parent({"legend": ["color"]})
+        payload = specs_to_dashboard_dict([parent])
+        assert [g["column"] for g in payload["figures"][0]["legend"]] == ["site"]
+
+        opted_out = specs_to_dashboard_dict(
+            [self._parent({"legend": False})]
+        )
+        assert opted_out["figures"][0]["legend"] == []

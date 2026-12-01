@@ -5,8 +5,13 @@ Tests for legend data model, extraction, and figure rendering.
 import pandas as pd
 import pytest
 
-from geofig_engine.core.geom import GeomPoint, GeomLine
+from geofig_engine.core.channels import LINESTYLES, MARKER_STYLES
+from geofig_engine.core.geom import Geom, GeomPoint, GeomLine
 from geofig_engine.core.layer import LayerSpec
+from geofig_engine.core.legend import (
+    LEGEND_CHANNELS,
+    resolve_legend_channels,
+)
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.core.stat import StatIdentity
 from geofig_engine.renderers.matplotlib.legend import (
@@ -21,6 +26,48 @@ from geofig_engine.renderers.matplotlib.legend import (
     DEFAULT_PALETTE,
     VISUAL_CHANNELS,
 )
+from geofig_engine.serialize._legend import extract_legend
+
+
+def _all_channel_geom() -> Geom:
+    return Geom(
+        name="test",
+        required_channels=("x", "y"),
+        optional_channels=("color", "marker", "style", "alpha", "width"),
+    )
+
+
+def _three_channel_spec(settings: dict | None = None) -> FigureSpec:
+    data = pd.DataFrame({
+        "x": [1.0, 2.0, 3.0],
+        "y": [4.0, 5.0, 6.0],
+        "site": ["u", "v", "u"],
+        "type": ["A", "B", "A"],
+        "kind": ["obs", "model", "obs"],
+        "conf": [0.5, 0.7, 0.9],
+    })
+    return FigureSpec(
+        data=data,
+        mappings={},
+        settings=dict(settings or {}),
+        context={},
+        template_name="custom",
+        layers=[
+            LayerSpec(
+                geom=_all_channel_geom(),
+                stat=StatIdentity(),
+                visual_mapping={
+                    "x": data["x"],
+                    "y": data["y"],
+                    "color": pd.Series(["red", "blue", "red"], name="site"),
+                    "marker": pd.Series(["A", "B", "A"], name="type"),
+                    "style": pd.Series(["obs", "model", "obs"], name="kind"),
+                    "alpha": pd.Series([0.5, 0.7, 0.5], name="conf"),
+                },
+            ),
+        ],
+    )
+
 
 
 class TestLegendEntry:
@@ -646,3 +693,356 @@ class TestLegendAccumulatorSubgroup:
         assert entry_a.subgroup == "surface"
         entry_b = next(e for e in groups[0].entries if e.label == "B")
         assert entry_b.subgroup == "groundwater"
+
+
+class TestResolveLegendChannels:
+    def test_default_selects_every_groupable_channel(self):
+        assert resolve_legend_channels(None) == LEGEND_CHANNELS
+        assert resolve_legend_channels(True) == LEGEND_CHANNELS
+
+    def test_false_selects_nothing(self):
+        assert resolve_legend_channels(False) == ()
+        assert resolve_legend_channels([]) == ()
+
+    def test_single_name(self):
+        assert resolve_legend_channels("color") == ("color",)
+
+    def test_sequence_keeps_order_and_dedupes(self):
+        assert resolve_legend_channels(["marker", "color"]) == ("marker", "color")
+        assert resolve_legend_channels(("color", "color", "marker")) == (
+            "color",
+            "marker",
+        )
+
+    @pytest.mark.parametrize(
+        "name", ["alpha", "width", "size", "x", "y", "shape", "bogus"]
+    )
+    def test_ungroupable_names_raise(self, name):
+        with pytest.raises(ValueError, match="color"):
+            resolve_legend_channels(name)
+        with pytest.raises(ValueError, match="color"):
+            resolve_legend_channels(["color", name])
+
+    @pytest.mark.parametrize("value", [3.5, {"color"}, {"color": True}])
+    def test_unsupported_types_raise(self, value):
+        with pytest.raises(ValueError, match="must be True, False"):
+            resolve_legend_channels(value)
+
+
+class TestSelectedLegendChannels:
+    def test_default_groups_follow_channel_order(self):
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(_three_channel_spec())
+        assert [g.column for g in accumulator.groups] == [
+            "site",
+            "type",
+            "kind",
+        ]
+
+    def test_sequence_selection_produces_exactly_those_groups(self):
+        spec = _three_channel_spec({"legend": ["color", "marker"]})
+
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert [g.column for g in accumulator.groups] == ["site", "type"]
+
+        assert [g.column for g in extract_legend([spec])] == ["site", "type"]
+
+    def test_marker_color_order_is_respected(self):
+        spec = _three_channel_spec({"legend": ["marker", "color"]})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert [g.column for g in accumulator.groups] == ["type", "site"]
+
+    def test_single_name_selection(self):
+        spec = _three_channel_spec({"legend": "marker"})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert [g.column for g in accumulator.groups] == ["type"]
+
+    @pytest.mark.parametrize("declared", [False, []])
+    def test_opt_out_produces_no_groups(self, declared):
+        spec = _three_channel_spec({"legend": declared})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert accumulator.groups == []
+        assert extract_legend([spec]) == []
+
+    def test_explicit_channels_override_spec_settings(self):
+        spec = _three_channel_spec({"legend": ["color"]})
+        accumulator = LegendAccumulator(channels=["marker"])
+        accumulator.add_from_spec(spec)
+        assert [g.column for g in accumulator.groups] == ["type"]
+
+        assert [g.column for g in extract_legend([spec], channels=["style"])] == [
+            "kind"
+        ]
+
+    def test_invalid_settings_selection_raises(self):
+        spec = _three_channel_spec({"legend": "alpha"})
+        with pytest.raises(ValueError, match="color"):
+            LegendAccumulator().add_from_spec(spec)
+        with pytest.raises(ValueError, match="color"):
+            extract_legend([spec])
+
+
+class TestMarkerAndStyleResolution:
+    def test_categorical_marker_column_is_resolved(self):
+        spec = _three_channel_spec({"legend": ["marker"]})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        entries = accumulator.groups[0].entries
+        assert [e.marker for e in entries] == [MARKER_STYLES[0], MARKER_STYLES[1]]
+
+    def test_numeric_marker_column_is_resolved(self):
+        data = pd.DataFrame({"x": [1.0, 2.0], "y": [1.0, 2.0], "cls": [1, 2]})
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "marker": data["cls"],
+                    },
+                ),
+            ],
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        entries = accumulator.groups[0].entries
+        assert [e.marker for e in entries] == [MARKER_STYLES[0], MARKER_STYLES[1]]
+
+    def test_already_resolved_single_glyph_passes_through(self):
+        data = pd.DataFrame({"x": [1.0, 2.0], "y": [1.0, 2.0], "typ": ["X", "Y"]})
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "marker": pd.Series(["s", "s"], name="typ"),
+                    },
+                ),
+            ],
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert [e.marker for e in accumulator.groups[0].entries] == ["s", "s"]
+
+    def test_categorical_style_column_is_resolved(self):
+        data = pd.DataFrame({"x": [1.0, 2.0], "y": [1.0, 2.0], "kind": ["A", "B"]})
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomLine(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "style": data["kind"],
+                    },
+                ),
+            ],
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        entries = accumulator.groups[0].entries
+        assert [e.linestyle for e in entries] == [LINESTYLES[0], LINESTYLES[1]]
+
+        # Raw category labels never reach Line2D.
+        fig = render_legend_figure(accumulator)
+        handles = fig.axes[0].get_legend().legend_handles
+        assert [h.get_linestyle() for h in handles[1:]] == ["-", "--"]
+
+    def test_color_only_group_keeps_default_marker(self):
+        data = pd.DataFrame({"x": [1.0], "y": [1.0], "loc": ["A"]})
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "color": pd.Series(["red"], name="loc"),
+                    },
+                ),
+            ],
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert accumulator.groups[0].entries[0].marker == "o"
+
+
+class TestAlphaLegend:
+    def test_constant_alpha_is_copied_to_entries(self):
+        data = pd.DataFrame({"x": [1.0, 2.0], "y": [1.0, 2.0], "loc": ["A", "B"]})
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "color": data["loc"],
+                        "alpha": 0.35,
+                    },
+                ),
+            ],
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert [e.alpha for e in accumulator.groups[0].entries] == [0.35, 0.35]
+
+    def test_per_row_alpha_follows_the_entries(self):
+        spec = _three_channel_spec({"legend": ["color"]})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        entries = accumulator.groups[0].entries
+        assert [e.label for e in entries] == ["u", "v"]
+        assert [e.alpha for e in entries] == [0.5, 0.7]
+
+    def test_alpha_never_forms_a_group(self):
+        spec = _three_channel_spec()
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert "conf" not in {g.column for g in accumulator.groups}
+
+    def test_handle_is_drawn_with_entry_alpha(self):
+        spec = _three_channel_spec({"legend": ["color"]})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        fig = render_legend_figure(accumulator)
+        handles = fig.axes[0].get_legend().legend_handles
+        assert [h.get_alpha() for h in handles[1:]] == [0.5, 0.7]
+
+
+class TestCompositeLegendChildren:
+    def _child(self, labels: list[str], *, marker: list[str] | None = None):
+        data = pd.DataFrame({
+            "x": [1.0, 2.0],
+            "y": [1.0, 2.0],
+            "site": labels,
+        })
+        visual = {"x": data["x"], "y": data["y"], "color": data["site"]}
+        if marker is not None:
+            visual["marker"] = pd.Series(marker, name="type")
+        return FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="child",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(), stat=StatIdentity(), visual_mapping=visual
+                ),
+            ],
+        )
+
+    def _parent(self, settings: dict | None = None):
+        return FigureSpec(
+            data=pd.DataFrame({"x": [1.0], "y": [1.0]}),
+            mappings={},
+            settings=dict(settings or {}),
+            context={},
+            template_name="parent",
+            children=(self._child(["A", "B"]), self._child(["A", "C"])),
+        )
+
+    def test_children_groups_are_included_and_deduped(self):
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(self._parent())
+        assert [g.column for g in accumulator.groups] == ["site"]
+        assert [e.label for e in accumulator.groups[0].entries] == ["A", "B", "C"]
+
+    def test_extract_legend_includes_children(self):
+        groups = extract_legend([self._parent()])
+        assert [g.column for g in groups] == ["site"]
+        assert [e.label for e in groups[0].entries] == ["A", "B", "C"]
+
+    def test_parent_selection_governs_children(self):
+        parent = FigureSpec(
+            data=pd.DataFrame({"x": [1.0], "y": [1.0]}),
+            mappings={},
+            settings={"legend": ["color"]},
+            context={},
+            template_name="parent",
+            children=(
+                self._child(["A", "B"], marker=["p", "q"]),
+                self._child(["A", "C"], marker=["p", "r"]),
+            ),
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(parent)
+        assert [g.column for g in accumulator.groups] == ["site"]
+
+        groups = extract_legend([parent])
+        assert [g.column for g in groups] == ["site"]
+
+    def test_parent_opt_out_skips_children(self):
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(self._parent({"legend": False}))
+        assert accumulator.groups == []
+
+
+class TestGeomDeclarationRule:
+    def test_undeclared_channel_produces_no_group(self):
+        data = pd.DataFrame({"x": [1.0], "y": [1.0], "kind": ["A"]})
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "style": data["kind"],
+                    },
+                ),
+            ],
+        )
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert accumulator.groups == []
+
+    def test_declared_channels_still_group(self):
+        spec = _three_channel_spec({"legend": ["color", "marker", "style"]})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        assert [g.column for g in accumulator.groups] == ["site", "type", "kind"]

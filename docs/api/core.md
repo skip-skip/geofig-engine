@@ -24,6 +24,7 @@ from geofig_engine import core as g
 - [Links](#links) — LinkTransform, label_rotation
 - [Axis & plot settings](#axis--plot-settings) — AxisFormat, parse_axis_settings, flat settings keys
 - [Secondary axes](#secondary-axes) — SecondaryAxis, parse_secondary_settings
+- [Legend & visual channels](#legend--visual-channels) — LegendEntry, LegendGroup, channel resolvers, `settings["legend"]`
 
 ---
 
@@ -710,6 +711,7 @@ extension keys: polar toggles `hide_spine`, `hide_angular_ticks`,
 | `majortick_length` / `majortick_offset` / `majortick_width` / `majortick_color` | — | `None` | Major-tick styling. |
 | `hide_spine`, `hide_angular_ticks`, `hide_angular_labels`, `hide_radial_labels`, `hide_radial_ticks`, `polar_tick_labels` | `bool` | template-dependent | Polar toggles (surfaced via `options`). |
 | `secondary_x` / `secondary_y` | `dict` | `None` | Secondary-axis declarations (see below). |
+| `legend` | `bool \| str \| list[str]` | `None` | Legend channel selection (see [Legend & visual channels](#legend--visual-channels)). |
 
 ---
 
@@ -792,6 +794,75 @@ declarations are skipped; malformed ones raise `ValueError`.
 Returns `(fwd, inv)` affine maps between *primary* and *secondary* ranges.
 Requires invertible (non-degenerate) ranges; `fwd` maps primary → secondary,
 `inv` maps secondary → primary.
+
+---
+
+## Legend & visual channels
+
+`geofig_engine.core.legend` and `geofig_engine.core.channels` are renderer-free
+(`matplotlib` and `geofig_engine.renderers` are never imported). The Matplotlib
+accumulator and the dashboard serializer both delegate to them, so legend
+groups, glyphs, and linestyles cannot drift.
+
+### `LEGEND_CHANNELS`
+
+`("color", "marker", "style")` — the channels that can produce a legend group.
+
+### `resolve_legend_channels(config)`
+
+Resolves a selection declaration into an ordered tuple of channels:
+`None` / `True` → every groupable channel; `False` / `[]` → `()`;
+`"color"` → `("color",)`; `["marker", "color"]` → that order (duplicates
+dropped). `"alpha"`, `"width"`, `"size"`, positional names, unknown names, and
+unsupported types raise `ValueError` naming the accepted forms.
+
+### `LegendEntry` / `LegendGroup` (frozen dataclasses)
+
+```python
+@dataclass(frozen=True)
+class LegendEntry:
+    label: str
+    marker: str = "o"
+    color: str = "#888888"
+    linestyle: str = "-"
+    alpha: float = 1.0
+    subgroup: str | None = None
+
+@dataclass(frozen=True)
+class LegendGroup:
+    column: str
+    entries: list[LegendEntry] = []
+```
+
+`LegendGroup` provides `set_order(labels)` and
+`filter_entries(keep_labels=None, drop_labels=None)`.
+
+### `extract_legend_groups(spec, *, channels=None, resolve_color)`
+
+Builds groups for one spec: layer order, then selected channel order, then
+unique source-column values in first-occurrence order. Group keys are the source
+column (one column bound to `color` and `marker` yields one combined group); a
+channel only contributes when the contributing geom declares it
+(`required_channels` / `optional_channels`); `subgroup` passes through and
+`alpha` decorates entries. `channels=None` reads `spec.settings["legend"]`.
+`resolve_color` is injected by the consumer (matplotlib palette rules for the
+renderer, CSS / `DEFAULT_PALETTE` rules for the serializer).
+
+`iter_specs_with_children(specs)` walks each spec followed by its depth-1
+children, so composite templates (`piper`) contribute child groups; the parent's
+selection governs its children.
+
+### Visual channel resolvers
+
+| Function | Rule |
+| --- | --- |
+| `resolve_marker_values(values)` | `None` / a `str` pass through; a single valid glyph passes through; otherwise unique values map to `MARKER_STYLES` in first-occurrence order (cycling). |
+| `resolve_style_values(values)` | Same rule against `LINESTYLES` (`"-"`, `"--"`, `"-."`, `":"`). |
+| `resolve_alpha_values(values)` | Coerces to float, validates `0..1`, maps missing values to `1.0`. |
+| `resolve_width_values(values)` | Coerces to float, validates `>= 0`, leaves missing values as `NaN` for the caller's default. |
+
+`MARKER_STYLES` and `LINESTYLES` live here too, so plot handlers and legends
+share one glyph table.
 
 ---
 

@@ -1,23 +1,31 @@
 """Renderer-agnostic legend extraction for dashboard snapshots.
 
-Mirrors the shape of the Matplotlib ``LegendAccumulator`` without importing
-``matplotlib.pyplot`` or any renderer module. Only ``pandas`` and the existing
-marker/palette constants are used.
+Delegates to :mod:`geofig_engine.core.legend`, the single extraction path shared
+with the Matplotlib ``LegendAccumulator``. Only ``pandas`` and the existing
+marker/palette constants are used - no renderer module is imported.
 """
 
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterable, Sequence
 
 import pandas as pd
 
+from geofig_engine.core.legend import (
+    LEGEND_CHANNELS,
+    LegendEntry,
+    LegendGroup,
+    extract_legend_groups,
+    iter_specs_with_children,
+    merge_legend_groups,
+    resolve_legend_channels,
+)
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.io.markers import DEFAULT_PALETTE
 
 
-VISUAL_CHANNELS = ("color", "marker", "style")
+VISUAL_CHANNELS = LEGEND_CHANNELS
 
 # Common CSS color names used by pipeline templates. Hex/rgb forms are
 # recognized separately; categorical labels are mapped to DEFAULT_PALETTE.
@@ -28,26 +36,6 @@ _COLOR_NAMES = frozenset({
     "silver", "teal", "transparent", "white", "yellow",
 })
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
-
-
-@dataclass(frozen=True)
-class LegendEntry:
-    """Plain-data counterpart of the renderer legend entry."""
-
-    label: str
-    marker: str = "o"
-    color: str = "#888888"
-    linestyle: str = "-"
-    alpha: float = 1.0
-    subgroup: str | None = None
-
-
-@dataclass(frozen=True)
-class LegendGroup:
-    """Plain-data counterpart of the renderer legend group."""
-
-    column: str
-    entries: list[LegendEntry] = field(default_factory=list)
 
 
 def _is_color_like(value: Any) -> bool:
@@ -73,68 +61,37 @@ def _resolve_color_series(series: pd.Series) -> pd.Series:
     return series.map({value: next(palette) for value in unique})
 
 
-def extract_legend(specs: list[FigureSpec]) -> list[LegendGroup]:
-    """Build legend groups from spec layers, matching renderer accumulation."""
+def extract_legend(
+    specs: Iterable[FigureSpec],
+    *,
+    channels: bool | str | Sequence[str] | None = None,
+) -> list[LegendGroup]:
+    """Build legend groups from specs (and their children), matching the renderer.
+
+    ``channels`` is an explicit selection overriding each spec's
+    ``settings["legend"]``. When omitted, the top-level spec's selection
+    governs its children (children only carry builder settings).
+    """
     groups: dict[str, LegendGroup] = {}
-
     for spec in specs:
-        for layer in spec.layers:
-            col_to_channels: dict[str, dict[str, pd.Series]] = {}
-            for channel in VISUAL_CHANNELS:
-                value = layer.visual_mapping.get(channel)
-                if isinstance(value, pd.Series) and value.name:
-                    col_to_channels.setdefault(value.name, {})[channel] = value
-            if not col_to_channels:
-                continue
-
-            subgroup_series = layer.visual_mapping.get("subgroup")
-            if not isinstance(subgroup_series, pd.Series):
-                subgroup_series = None
-
-            for column, channels in col_to_channels.items():
-                raw = (
-                    spec.data[column]
-                    if column in spec.data.columns
-                    else next(iter(channels.values()))
-                )
-                resolved: dict[str, Any] = {
-                    name: _resolve_color_series(series) if name == "color" else series
-                    for name, series in channels.items()
-                }
-                entries: list[LegendEntry] = []
-                seen: set[Any] = set()
-                for index in range(len(raw)):
-                    raw_value = raw.iloc[index]
-                    if pd.isna(raw_value) or raw_value in seen:
-                        continue
-                    seen.add(raw_value)
-
-                    entry_kwargs: dict[str, Any] = {"label": str(raw_value)}
-                    for name, series in resolved.items():
-                        value = series.iloc[index] if isinstance(series, pd.Series) else series
-                        if name == "style":
-                            entry_kwargs["linestyle"] = value
-                        elif name in VISUAL_CHANNELS:
-                            entry_kwargs[name] = value
-                    if subgroup_series is not None:
-                        subgroup = subgroup_series.iloc[index]
-                        entry_kwargs["subgroup"] = (
-                            str(subgroup) if pd.notna(subgroup) else None
-                        )
-                    entries.append(LegendEntry(**entry_kwargs))
-
-                existing = groups.get(column)
-                if existing is None:
-                    groups[column] = LegendGroup(column=column, entries=entries)
-                    continue
-                known = {entry.label for entry in existing.entries}
-                additions = [entry for entry in entries if entry.label not in known]
-                if additions:
-                    groups[column] = LegendGroup(
-                        column=column, entries=list(existing.entries) + additions
-                    )
-
+        selection = resolve_legend_channels(
+            spec.settings.get("legend") if channels is None else channels
+        )
+        for current in iter_specs_with_children([spec]):
+            merge_legend_groups(
+                groups,
+                extract_legend_groups(
+                    current,
+                    channels=selection,
+                    resolve_color=_resolve_color_series,
+                ),
+            )
     return list(groups.values())
 
 
-__all__ = ["LegendEntry", "LegendGroup", "extract_legend"]
+__all__ = [
+    "LegendEntry",
+    "LegendGroup",
+    "VISUAL_CHANNELS",
+    "extract_legend",
+]
