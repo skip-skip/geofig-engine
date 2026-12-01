@@ -659,7 +659,7 @@ bump and tag are a separate release commit. No API removals or deprecations.
 
 ---
 
-## Phase 22 — Template-scoped mapping proxies (v0.7.0)
+## ✅ Phase 22 — Template-scoped mapping proxies (shipped in v0.8.0)
 
 Extends the Phase 21 mapping contract with per-template aliases so a polar
 template can describe canonical `x` / `y` channels as `theta` / `r`. Proxies are
@@ -673,11 +673,12 @@ Target: next MINOR release (v0.7.0).
 
 WP: `22_wp1_mapping_proxy_names` (complete). WP:
 `22_wp2_remove_deprecated_typing_enums` (complete). WP:
-`22_wp3_proxy_catalog` (complete).
+`22_wp3_proxy_catalog` (complete). Shipped in v0.8.0 (no v0.7.0 release was
+cut); the version bump and tag are a separate release commit.
 
 ---
 
-## Phase 23 — Generic triaxis figures (v0.8.0)
+## ✅ Phase 23 — Generic triaxis figures (v0.8.0)
 
 Adds the canonical `z` geom channel and a generic `StatTriaxisFractions` that
 normalizes three grouped numeric source columns into canonical `x` / `y` / `z`
@@ -709,5 +710,7 @@ seeded specs inherit their registry key as `template_name`, children follow the
 parent, direct recipes keep `"custom"`, capability errors are metadata-driven,
 the renderer names templates in facet-with-children errors, and the dashboard
 hash/identity migration is documented without a wire-format change).
+
+Shipped in v0.8.0; the version bump and tag are a separate release commit.
 
 ---
