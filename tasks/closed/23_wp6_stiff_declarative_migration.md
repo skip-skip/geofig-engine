@@ -1,6 +1,6 @@
 # Migrate Stiff to a declarative vertex stat
 
-**Status**: open
+**Status**: complete
 **Phase**: 23
 **Version target**: v0.8.0
 **Dependencies**: `23_wp4_unified_recipe_model.md`
