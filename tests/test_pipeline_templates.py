@@ -27,7 +27,13 @@ from geofig_engine import (
     register_template,
     render_template,
 )
-from geofig_engine.core.channels import LINESTYLES, MARKER_STYLES
+from geofig_engine.core.channels import (
+    LINESTYLES,
+    MARKER_STYLES,
+    resolve_alpha_values,
+    resolve_style_values,
+    resolve_width_values,
+)
 from geofig_engine.core.coord import CoordPolar, CoordTriaxis
 from geofig_engine.core.geom import Geom, GeomPoint
 from geofig_engine.core.layer import Layer
@@ -963,3 +969,185 @@ class TestTemplateLegends:
 
         assert [g.column for g in accumulator.groups] == ["group"]
         assert {e.marker for e in accumulator.groups[0].entries} == {"o"}
+
+
+class TestTemplateColumnBoundChannels:
+    """Column-bound ``alpha`` / ``width`` / ``style`` channels (23.2)."""
+
+    ALPHA_TEMPLATES = ["bivariate", "isotope", "npr_nnp", "anp_agp", "nagph_nag"]
+
+    @pytest.mark.parametrize("key", ALPHA_TEMPLATES)
+    def test_alpha_column_is_per_point(self, key):
+        data = make_df().assign(alpha=[0.1, 0.2, 0.3, 0.4])
+        figures = render_template(
+            data=data,
+            template=key,
+            mapping={"x": "x", "y": "y", "color": "group", "alpha": "alpha"},
+        )
+        collection = figures[0].axes[0].collections[0]
+        assert list(collection.get_alpha()) == pytest.approx([0.1, 0.2, 0.3, 0.4])
+
+    @pytest.mark.parametrize("key", ALPHA_TEMPLATES)
+    def test_alpha_constant_renders(self, key):
+        figures = render_template(
+            data=make_df(),
+            template=key,
+            mapping={"x": "x", "y": "y", "color": "group", "alpha": 0.25},
+        )
+        assert figures[0].axes[0].collections[0].get_alpha() == pytest.approx(0.25)
+
+    def test_timeseries_channel_columns_drive_line_segments(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0, 1.5, 2.5, 3.5],
+                "y": [2.0, 3.0, 5.0, 1.0, 2.0, 4.0],
+                "group": ["A", "A", "A", "B", "B", "B"],
+                "style": ["a", "b", "a", "b", "a", "b"],
+                "width": [1.0, 2.0, 3.0, 1.5, 2.5, 3.5],
+                "alpha": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+            }
+        )
+        figures = render_template(
+            data=data,
+            template="timeseries",
+            mapping={
+                "x": "x",
+                "y": "y",
+                "color": "group",
+                "style": "style",
+                "width": "width",
+                "alpha": "alpha",
+            },
+        )
+        ax = figures[0].axes[0]
+        collections = [
+            collection
+            for collection in ax.collections
+            if type(collection).__name__ == "LineCollection"
+        ]
+        assert len(collections) == 2
+        assert list(collections[0].get_linewidths()) == pytest.approx(
+            resolve_width_values(data["width"]).iloc[:2].tolist()
+        )
+        assert list(collections[0].get_alpha()) == pytest.approx(
+            [0.1, 0.2]
+        )
+        assert list(collections[1].get_linewidths()) == pytest.approx(
+            resolve_width_values(data["width"]).iloc[3:5].tolist()
+        )
+        assert list(collections[1].get_alpha()) == pytest.approx([0.4, 0.5])
+        expected = list(resolve_style_values(data["style"]))
+        assert collections[0].get_linestyles()[0] == (0.0, None)
+        assert expected[0] == "-"
+        assert expected[1] == "--"
+
+    def test_timeseries_constant_channels_keep_line2d(self):
+        figures = render_template(
+            data=make_df(),
+            template="timeseries",
+            mapping={
+                "x": "x",
+                "y": "y",
+                "color": "group",
+                "style": "--",
+                "width": 2.0,
+                "alpha": 0.3,
+            },
+        )
+        ax = figures[0].axes[0]
+        assert len(ax.lines) == 2
+        for line in ax.lines:
+            assert line.get_linestyle() == "--"
+            assert line.get_linewidth() == pytest.approx(2.0)
+            assert line.get_alpha() == pytest.approx(resolve_alpha_values(0.3))
+
+    def test_boxplot_with_points_channel_columns(self):
+        from geofig_engine.core.geom import GeomBox
+
+        assert {"style", "width"} <= set(GeomBox().optional_channels)
+
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 1.0, 2.0],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "group": ["A", "A", "B", "B"],
+                "style": ["a", "a", "b", "b"],
+                "width": [2.0, 2.0, 4.0, 4.0],
+                "alpha": [0.2, 0.3, 0.6, 0.7],
+            }
+        )
+        figures = render_template(
+            data=data,
+            template="boxplot_with_points",
+            mapping={
+                "x": "x",
+                "y": "y",
+                "color": "group",
+                "style": "style",
+                "width": "width",
+                "alpha": "alpha",
+            },
+        )
+        ax = figures[0].axes[0]
+        assert [patch.get_alpha() for patch in ax.patches] == pytest.approx(
+            [0.2, 0.6, 0.3, 0.7]
+        )
+        assert [
+            float(np.nanmax(patch.get_path().vertices[:, 0])
+                  - np.nanmin(patch.get_path().vertices[:, 0]))
+            for patch in ax.patches
+        ] == pytest.approx(
+            [2.0 / 2 * 0.85, 4.0 / 2 * 0.85, 2.0 / 2 * 0.85, 4.0 / 2 * 0.85]
+        )
+
+        points = [
+            collection
+            for collection in ax.collections
+            if type(collection).__name__ == "PathCollection"
+        ]
+        assert points
+        assert list(points[0].get_alpha()) == pytest.approx([0.2, 0.3, 0.6, 0.7])
+
+        linestyles = [line.get_linestyle() for line in ax.lines]
+        assert linestyles.count("--") == 10
+        assert linestyles.count("-") == 10
+
+    def test_histogram_alpha_column_and_constant(self):
+        data = make_df().assign(alpha=[0.1, 0.2, 0.3, 0.4])
+        figures = render_template(
+            data=data, template="histogram", mapping={"x": "x", "alpha": "alpha"}
+        )
+        assert figures[0].axes[0].patches[0].get_alpha() == pytest.approx(
+            resolve_alpha_values(data["alpha"]).iloc[0]
+        )
+
+        figures = render_template(
+            data=make_df(), template="histogram", mapping={"x": "x", "alpha": 0.4}
+        )
+        assert all(
+            patch.get_alpha() == pytest.approx(0.4)
+            for patch in figures[0].axes[0].patches
+        )
+
+    def test_piper_alpha_column_and_constant(self):
+        data = make_piper_df().assign(alpha=[0.25, 0.75])
+        figures = render_template(
+            data=data, template="piper", mapping={"color": "group", "alpha": "alpha"}
+        )
+        markers = [
+            collection
+            for ax in figures[0].axes
+            for collection in ax.collections
+            if type(collection).__name__ == "PathCollection"
+        ]
+        assert len(markers) == 3
+        for collection in markers:
+            assert list(collection.get_alpha()) == pytest.approx([0.25, 0.75])
+
+        figures = render_template(
+            data=make_piper_df(), template="piper", mapping={"color": "group", "alpha": 0.5}
+        )
+        for ax in figures[0].axes:
+            for collection in ax.collections:
+                if type(collection).__name__ == "PathCollection":
+                    assert collection.get_alpha() == pytest.approx(0.5)

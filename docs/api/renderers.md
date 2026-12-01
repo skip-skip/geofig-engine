@@ -91,6 +91,45 @@ figures[0].show()   # render_template returns list[Figure] (no specs/legend)
 
 ---
 
+## Column-bound channels
+
+`alpha` (number), `width` (number), and `style` (category) accept either a
+constant or a mapped column. Validation comes from the shared resolvers in
+[`geofig_engine.core.channels`](core.md#visual-channel-resolvers), so the plot
+and the legend agree on resolved values:
+
+| Geom | `alpha` | `width` | `style` |
+| --- | --- | --- | --- |
+| `point` / `site_point` | per-point scatter array | — | — |
+| `bar` | per-patch `set_alpha` (incl. `stack` / `fill`) | per-bar width array | — |
+| `box` | per-box patch alpha | per-box width, replacing `geom.box_width` for that box (dodge scaling kept) | per-box box/median/whisker/cap linestyles |
+| `violin` | per-body alpha | — | — |
+| `area` / `ribbon` | per-vertex `fill_between` alpha array | — | — |
+| `line` / `step_line` | per-segment via `LineCollection` | per-segment via `LineCollection` | per-segment linestyle via `LineCollection` |
+| `text` | per-text | — | — |
+| `polygon`, `boundary`, `hspan`, `vspan`, `rect`, `errorbar`, `abline`, `function_line` | constant only | constant only | constant only |
+
+Notes:
+
+- The line family keeps its `Line2D` path when `alpha`, `width`, and `style` are
+  all constant, so existing output and `ax.lines` counts are unchanged. When any
+  of them varies, each colour group is drawn as a `LineCollection`; a segment
+  between points *i* and *i+1* uses point *i*'s channel value and segments
+  touching `NaN` are skipped. `step_line` expands its step vertices first and
+  polar coordinates transform the vertices before segment construction.
+- A per-box value is the first non-NA row of that box's subset.
+- Single-artist geoms raise a precise `ValueError` when a bound channel varies
+  per row, e.g. `'alpha' cannot vary per row for GeomPolygon; supply a constant
+  (e.g. 0.5) or use a geom that supports per-element alpha`.
+- Handlers only validate the channels they consume, so one mapping can be shared
+  across layers whose geoms support different channels (`boxplot_with_points`
+  binds `width` on the box layer while the point layer ignores it).
+- Invalid constants raise the same errors: `style` must be a matplotlib
+  linestyle (`core.channels.LINESTYLES` plus `"none"` / `" "`), `alpha` must be
+  numeric in `0..1`, and `width` must be non-negative.
+
+---
+
 ## Legend API
 
 Legend construction is separate from plotting: it inspects a resolved spec's

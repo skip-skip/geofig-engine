@@ -7,9 +7,10 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import pytest
 
+from geofig_engine.core.channels import resolve_alpha_values, resolve_style_values, resolve_width_values
 from geofig_engine.core.coord import CoordCartesian, CoordFlipped, CoordFixed, CoordGeo, CoordPolar, CoordTriaxis
 from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
-from geofig_engine.core.geom import Geom, GeomArea, GeomBar, GeomBoundary, GeomBox, GeomErrorbar, GeomFunctionLine, GeomImageInset, GeomLabel, GeomLine, GeomPoint, GeomRibbon, GeomSitePoint, GeomStepLine, GeomText, GeomViolin
+from geofig_engine.core.geom import Geom, GeomAbline, GeomArea, GeomBar, GeomBoundary, GeomBox, GeomErrorbar, GeomFunctionLine, GeomHSpan, GeomImageInset, GeomLabel, GeomLine, GeomPoint, GeomPolygon, GeomRect, GeomRibbon, GeomSitePoint, GeomStepLine, GeomText, GeomViolin, GeomVSpan
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.core.stat import StatIdentity
@@ -733,6 +734,465 @@ class TestMatplotlibRendererLayerSpec:
         )
         fig = renderer.render(spec)
         assert len(fig.axes[0].patches) >= 1
+
+
+def _patch_width(patch):
+    """Width of a boxplot box patch, read from its path vertices."""
+    vertices = patch.get_path().vertices
+    return float(np.nanmax(vertices[:, 0]) - np.nanmin(vertices[:, 0]))
+
+
+class TestColumnBoundChannels:
+    """Column-bound ``alpha`` / ``width`` / ``style`` channels (23.2)."""
+
+    @staticmethod
+    def _render(geom, visual_mapping):
+        data = pd.DataFrame(
+            {
+                key: value
+                for key, value in visual_mapping.items()
+                if isinstance(value, pd.Series)
+            }
+        )
+        renderer = MatplotlibRenderer()
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={"figsize": (4, 3)},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=geom,
+                    stat=StatIdentity(),
+                    visual_mapping=visual_mapping,
+                ),
+            ],
+        )
+        return renderer.render(spec)
+
+    def test_point_alpha_column_is_per_point(self):
+        alpha = pd.Series([0.1, 0.5, 0.9])
+        fig = self._render(
+            GeomPoint(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 4.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx(alpha.tolist())
+        finally:
+            plt.close(fig)
+
+    def test_site_point_alpha_column_is_per_point(self):
+        alpha = pd.Series([0.2, 0.8])
+        fig = self._render(
+            GeomSitePoint(group="site"),
+            {
+                "x": pd.Series([1.0, 2.0]),
+                "y": pd.Series([3.0, 4.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx(alpha.tolist())
+        finally:
+            plt.close(fig)
+
+    def test_bar_alpha_and_width_columns(self):
+        alpha = pd.Series([0.2, 0.4, 0.6])
+        width = pd.Series([0.5, 0.75, 1.0])
+        fig = self._render(
+            GeomBar(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 4.0]),
+                "alpha": alpha,
+                "width": width,
+            },
+        )
+        try:
+            patches = fig.axes[0].patches
+            assert [patch.get_alpha() for patch in patches] == pytest.approx(
+                alpha.tolist()
+            )
+            assert [patch.get_width() for patch in patches] == pytest.approx(
+                width.tolist()
+            )
+        finally:
+            plt.close(fig)
+
+    def test_bar_alpha_column_with_stacked_position(self):
+        alpha = pd.Series([0.25, 0.5, 0.75])
+        fig = self._render(
+            GeomBar(position="stack"),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 4.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            assert [patch.get_alpha() for patch in fig.axes[0].patches] == pytest.approx(
+                alpha.tolist()
+            )
+        finally:
+            plt.close(fig)
+
+    def test_box_alpha_and_width_columns_are_per_box(self):
+        alpha = pd.Series([0.2, 0.3, 0.6, 0.7])
+        width = pd.Series([2.0, 2.0, 4.0, 4.0])
+        fig = self._render(
+            GeomBox(),
+            {
+                "x": pd.Series([1.0, 1.0, 2.0, 2.0]),
+                "y": pd.Series([1.0, 2.0, 3.0, 4.0]),
+                "alpha": alpha,
+                "width": width,
+            },
+        )
+        try:
+            patches = fig.axes[0].patches
+            assert [patch.get_alpha() for patch in patches] == pytest.approx([0.2, 0.6])
+            assert [_patch_width(patch) for patch in patches] == pytest.approx(
+                [2.0 * 0.85, 4.0 * 0.85]
+            )
+        finally:
+            plt.close(fig)
+
+    def test_box_style_column_sets_linestyles(self):
+        style = pd.Series(["a", "a", "b", "b"])
+        fig = self._render(
+            GeomBox(),
+            {
+                "x": pd.Series([1.0, 1.0, 2.0, 2.0]),
+                "y": pd.Series([1.0, 2.0, 3.0, 4.0]),
+                "style": style,
+            },
+        )
+        try:
+            linestyles = [line.get_linestyle() for line in fig.axes[0].lines]
+            assert linestyles.count("--") == 5
+        finally:
+            plt.close(fig)
+
+    def test_box_color_grouped_alpha_column(self):
+        alpha = pd.Series([0.2, 0.3, 0.6, 0.7])
+        fig = self._render(
+            GeomBox(),
+            {
+                "x": pd.Series([1.0, 1.0, 2.0, 2.0]),
+                "y": pd.Series([1.0, 2.0, 3.0, 4.0]),
+                "color": pd.Series(["A", "A", "B", "B"]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            patches = fig.axes[0].patches
+            assert [patch.get_alpha() for patch in patches] == pytest.approx(
+                [0.2, 0.6]
+            )
+        finally:
+            plt.close(fig)
+
+    def test_violin_alpha_column_is_per_body(self):
+        alpha = pd.Series([0.2, 0.3, 0.6, 0.8])
+        fig = self._render(
+            GeomViolin(),
+            {
+                "x": pd.Series([1.0, 1.0, 2.0, 2.0]),
+                "y": pd.Series([1.0, 2.0, 3.0, 4.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            bodies = fig.axes[0].collections[:2]
+            assert [body.get_alpha() for body in bodies] == pytest.approx(
+                [0.2, 0.6]
+            )
+        finally:
+            plt.close(fig)
+
+    def test_area_alpha_column_is_per_vertex(self):
+        alpha = pd.Series([0.2, 0.4, 0.6])
+        fig = self._render(
+            GeomArea(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([3.0, 5.0, 2.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx(alpha.tolist())
+        finally:
+            plt.close(fig)
+
+    def test_ribbon_alpha_column_is_per_vertex(self):
+        alpha = pd.Series([0.2, 0.4, 0.6])
+        fig = self._render(
+            GeomRibbon(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "ymin": pd.Series([2.0, 3.0, 1.0]),
+                "ymax": pd.Series([4.0, 6.0, 3.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx(alpha.tolist())
+        finally:
+            plt.close(fig)
+
+    def test_line_varying_channels_use_line_collection(self):
+        alpha = pd.Series([0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+        width = pd.Series([1.0, 2.0, 3.0, 1.5, 2.5, 3.5])
+        style = pd.Series(["a", "b", "a", "b", "a", "b"])
+        fig = self._render(
+            GeomLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0, 1.5, 2.5, 3.5]),
+                "y": pd.Series([2.0, 3.0, 5.0, 1.0, 2.0, 4.0]),
+                "color": pd.Series(["A", "A", "A", "B", "B", "B"]),
+                "alpha": alpha,
+                "width": width,
+                "style": style,
+            },
+        )
+        try:
+            assert len(fig.axes[0].lines) == 0
+            assert len(fig.axes[0].collections) == 2
+            assert list(fig.axes[0].collections[0].get_alpha()) == pytest.approx(
+                [0.1, 0.2]
+            )
+            assert list(
+                fig.axes[0].collections[0].get_linewidths()
+            ) == pytest.approx([1.0, 2.0])
+            assert list(fig.axes[0].collections[1].get_alpha()) == pytest.approx(
+                [0.4, 0.5]
+            )
+            assert list(
+                fig.axes[0].collections[1].get_linewidths()
+            ) == pytest.approx([1.5, 2.5])
+        finally:
+            plt.close(fig)
+
+    def test_line_segment_styles_follow_resolver(self):
+        style = pd.Series(["a", "b", "c"])
+        resolved = resolve_style_values(style)
+        assert list(resolved) == ["-", "--", "-."]
+        fig = self._render(
+            GeomLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 5.0]),
+                "style": style,
+            },
+        )
+        try:
+            linestyles = fig.axes[0].collections[0].get_linestyles()
+            assert len(linestyles) == 2
+            assert linestyles[0] == (0.0, None)
+            assert linestyles[1][1] is not None
+        finally:
+            plt.close(fig)
+
+    def test_line_constant_channels_keep_line2d(self):
+        fig = self._render(
+            GeomLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 5.0]),
+                "alpha": 0.4,
+                "width": 2.0,
+                "style": "--",
+            },
+        )
+        try:
+            assert len(fig.axes[0].lines) == 1
+            assert len(fig.axes[0].collections) == 0
+            line = fig.axes[0].lines[0]
+            assert line.get_alpha() == pytest.approx(0.4)
+            assert line.get_linewidth() == pytest.approx(2.0)
+            assert line.get_linestyle() == "--"
+        finally:
+            plt.close(fig)
+
+    def test_line_varying_channels_skip_nan_segments(self):
+        width = pd.Series([1.0, 2.0, 3.0, 4.0])
+        fig = self._render(
+            GeomLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0, 4.0]),
+                "y": pd.Series([1.0, 2.0, np.nan, 4.0]),
+                "width": width,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert len(collection.get_segments()) == 1
+            assert list(collection.get_linewidths()) == pytest.approx([1.0])
+        finally:
+            plt.close(fig)
+
+    def test_step_line_varying_width_uses_line_collection(self):
+        width = pd.Series([1.0, 2.0, 3.0])
+        fig = self._render(
+            GeomStepLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 5.0]),
+                "width": width,
+            },
+        )
+        try:
+            assert len(fig.axes[0].lines) == 0
+            collection = fig.axes[0].collections[0]
+            assert len(collection.get_segments()) == 4
+            assert list(collection.get_linewidths()) == pytest.approx(
+                [1.0, 1.0, 2.0, 2.0]
+            )
+        finally:
+            plt.close(fig)
+
+    def test_step_line_constant_style_keeps_line2d(self):
+        fig = self._render(
+            GeomStepLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 5.0]),
+                "style": "--",
+            },
+        )
+        try:
+            assert len(fig.axes[0].lines) == 1
+            assert fig.axes[0].lines[0].get_linestyle() == "--"
+        finally:
+            plt.close(fig)
+
+    @pytest.mark.parametrize(
+        "geom_factory, base_mapping",
+        [
+            (lambda: GeomPolygon(), {"x": [1.0, 2.0, 3.0], "y": [1.0, 2.0, 1.0]}),
+            (lambda: GeomBoundary(), {"x": [0.0, 1.0, 2.0], "y": [0.0, 1.0, 0.0]}),
+            (lambda: GeomHSpan(), {"ymin": [1.0, 2.0], "ymax": [2.0, 3.0]}),
+            (lambda: GeomVSpan(), {"xmin": [1.0, 2.0], "xmax": [2.0, 3.0]}),
+            (
+                lambda: GeomRect(),
+                {"xmin": [1.0, 2.0], "xmax": [2.0, 3.0], "ymin": [1.0, 2.0], "ymax": [2.0, 3.0]},
+            ),
+            (
+                lambda: GeomErrorbar(),
+                {
+                    "x": [1.0, 2.0],
+                    "y": [1.0, 2.0],
+                    "ymin": [0.5, 1.5],
+                    "ymax": [1.5, 2.5],
+                },
+            ),
+            (lambda: GeomAbline(slope=1.0, intercept=0.0), {}),
+            (lambda: GeomFunctionLine(func="x"), {"x": [1.0, 2.0]}),
+        ],
+    )
+    def test_single_artist_geoms_reject_varying_alpha(self, geom_factory, base_mapping):
+        visual_mapping = {
+            key: pd.Series(value) for key, value in base_mapping.items()
+        }
+        visual_mapping["alpha"] = pd.Series(
+            [0.2, 0.8] + [0.5] * (len(base_mapping.get("x", [0, 0])) - 2)
+        )
+        geom = geom_factory()
+        with pytest.raises(
+            ValueError,
+            match=rf"'alpha' cannot vary per row for {type(geom).__name__}",
+        ):
+            self._render(geom, visual_mapping)
+
+    def test_single_artist_geom_rejects_varying_width(self):
+        with pytest.raises(
+            ValueError, match="'width' cannot vary per row for GeomErrorbar"
+        ):
+            self._render(
+                GeomErrorbar(),
+                {
+                    "x": pd.Series([1.0, 2.0]),
+                    "y": pd.Series([1.0, 2.0]),
+                    "ymin": pd.Series([0.5, 1.5]),
+                    "ymax": pd.Series([1.5, 2.5]),
+                    "width": pd.Series([1.0, 2.0]),
+                },
+            )
+
+    @pytest.mark.parametrize(
+        "geom, visual_mapping",
+        [
+            (GeomAbline(slope=1.0, intercept=0.0), {"style": "varying"}),
+            (GeomFunctionLine(func="x"), {"style": "varying"}),
+        ],
+    )
+    def test_single_artist_geom_rejects_varying_style(self, geom, visual_mapping):
+        mapping = {key: pd.Series([value, "other"]) for key, value in visual_mapping.items()}
+        if geom.name == "function_line":
+            mapping["x"] = pd.Series([1.0, 2.0])
+        with pytest.raises(
+            ValueError,
+            match=rf"'style' cannot vary per row for {type(geom).__name__}",
+        ):
+            self._render(geom, mapping)
+
+    def test_single_artist_geoms_accept_constant_channels(self):
+        alpha = resolve_alpha_values(0.5)
+        width = resolve_width_values(1.5)
+        style = resolve_style_values("--")
+        fig = self._render(
+            GeomPolygon(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([1.0, 2.0, 1.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            assert fig.axes[0].patches[0].get_alpha() == pytest.approx(0.5)
+        finally:
+            plt.close(fig)
+
+        fig = self._render(
+            GeomAbline(slope=1.0, intercept=0.0),
+            {"style": style, "width": width, "alpha": alpha},
+        )
+        try:
+            line = fig.axes[0].lines[0]
+            assert line.get_linestyle() == "--"
+            assert line.get_linewidth() == pytest.approx(1.5)
+            assert line.get_alpha() == pytest.approx(0.5)
+        finally:
+            plt.close(fig)
+
+    @pytest.mark.parametrize(
+        "visual_mapping, match",
+        [
+            ({"style": "wavy"}, "'style' must be a matplotlib linestyle"),
+            ({"alpha": 1.5}, "alpha values must be between 0 and 1"),
+            ({"width": -1.0}, "width values must be non-negative"),
+            ({"alpha": "high"}, "alpha must be numeric"),
+        ],
+    )
+    def test_invalid_channel_constants_raise(self, visual_mapping, match):
+        mapping = {
+            "x": pd.Series([1.0, 2.0, 3.0]),
+            "y": pd.Series([2.0, 3.0, 5.0]),
+            **visual_mapping,
+        }
+        with pytest.raises(ValueError, match=match):
+            self._render(GeomLine(), mapping)
+
 
 class TestMatplotlibRendererCoord:
     def test_coord_polar(self):

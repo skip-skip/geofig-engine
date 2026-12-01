@@ -32,6 +32,24 @@ than the next MAJOR** (>= 1.0.0).
 
 ### Fixed
 
+- **Column-bound `alpha` / `width` / `style` channels** (Phase 23.2): the
+  matplotlib handlers now honour mapped column values instead of crashing inside
+  pandas/matplotlib. `point` / `site_point`, `bar` (incl. `stack` / `fill`),
+  `box`, `violin`, `area` / `ribbon`, and `text` take per-element `alpha`; `bar`
+  and `box` take per-element `width`; and the `line` / `step_line` family takes
+  per-segment `alpha` / `width` / `style` through a `LineCollection` (a segment
+  uses point *i*'s value and `NaN` segments are skipped). Constant channels keep
+  the existing `Line2D` output. Single-artist geoms (`polygon`, `boundary`,
+  spans, `rect`, `errorbar`, `abline`, `function_line`) raise a precise
+  `ValueError` when a channel varies per row. Validation comes from the shared
+  `geofig_engine.core.channels` resolvers, so invalid constants and
+  `float(Series)` / ambiguous-truth / raw-linestyle failures are gone.
+- **Constant `style` on line geoms** (Phase 23.2): `style="--"` (and the other
+  `LINESTYLES` forms) now renders instead of raising `KeyError`.
+- **`GeomBox` channel contract** (Phase 23.2): `optional_channels` includes
+  `style` and `width`, matching what `boxplot_with_points` already declared;
+  `width` overrides `box_width` per box and `style` sets the
+  box/median/whisker/cap linestyles.
 - **Legend glyphs for column-bound channels** (Phase 23.1): a categorical or
   numeric `marker` column now yields resolved glyphs in `LegendEntry.marker`, and
   a categorical `style` column yields resolved linestyles, so raw category

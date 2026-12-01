@@ -7,14 +7,36 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
+from matplotlib.collections import LineCollection
 from matplotlib.colors import to_rgba
 
+from geofig_engine.core.channels import (
+    LINESTYLES,
+    resolve_alpha_values,
+    resolve_style_values,
+    resolve_width_values,
+)
 from geofig_engine.core.coord import CoordPolar
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.renderers.matplotlib.util import resolve_color_series, resolve_marker_series
 
 #: Fill color for ungrouped (NaN) categorical color values in site-point layers.
 _NEUTRAL_COLOR = "#808080"
+
+#: Linestyle spellings accepted as already-resolved constant ``style`` values.
+_VALID_LINESTYLES = frozenset(LINESTYLES) | {
+    "solid",
+    "dashed",
+    "dashdot",
+    "dotted",
+    "none",
+    "None",
+    " ",
+    "",
+}
+
+#: Example constants used in the single-artist channel errors.
+_CHANNEL_EXAMPLES = {"alpha": "0.5", "width": "1.5", "style": "'--'"}
 
 
 def _resolve_constant(series: pd.Series) -> Any:
@@ -27,6 +49,215 @@ def _resolve_constant(series: pd.Series) -> Any:
     if len(cleaned) > 0:
         return series
     return None
+
+
+def _channel_value(values: Any, resolver, default: Any = None) -> Any:
+    """Resolve a column-or-value channel to a scalar or a positional array.
+
+    A column whose non-missing values are all equal collapses to a scalar so
+    single-artist handlers and the existing ``Line2D`` path stay unchanged.
+    """
+    if values is None:
+        return default
+    resolved = resolver(values)
+    if isinstance(resolved, pd.Series):
+        cleaned = resolved.dropna()
+        if cleaned.empty:
+            return default
+        if cleaned.nunique() == 1:
+            return cleaned.iloc[0]
+        return resolved.to_numpy()
+    if resolved is None or pd.isna(resolved):
+        return default
+    return resolved
+
+
+def _requires_constant(
+    values: Any, channel: str, geom: Any, resolver, default: Any = None
+) -> Any:
+    """Resolve ``channel`` for a single-artist geom, rejecting per-row variation."""
+    resolved = _channel_value(values, resolver, default)
+    if isinstance(resolved, np.ndarray):
+        raise ValueError(
+            f"'{channel}' cannot vary per row for {type(geom).__name__}; "
+            f"supply a constant (e.g. {_CHANNEL_EXAMPLES[channel]}) or use a "
+            f"geom that supports per-element {channel}"
+        )
+    return resolved
+
+
+def _validate_style(value: Any) -> Any:
+    """Validate an already-resolved constant ``style`` value."""
+    if value is None:
+        return None
+    if isinstance(value, str) and value in _VALID_LINESTYLES:
+        return value
+    raise ValueError(
+        "'style' must be a matplotlib linestyle "
+        f"(one of {', '.join(repr(name) for name in LINESTYLES)} or a named "
+        f"linestyle such as 'dashed'); got {value!r}"
+    )
+
+
+def _style_channel(values: Any) -> Any:
+    """Resolve a ``style`` channel to a validated scalar or a positional array."""
+    resolved = _channel_value(values, resolve_style_values)
+    if resolved is None or isinstance(resolved, np.ndarray):
+        return resolved
+    return _validate_style(resolved)
+
+
+def _constant_style(values: Any, geom: Any) -> Any:
+    """Resolve and validate a constant ``style`` channel for a single artist."""
+    return _validate_style(_requires_constant(values, "style", geom, resolve_style_values))
+
+
+def _first_in_mask(values: Any, mask: Any, default: Any) -> Any:
+    """First non-missing value of a resolved channel inside a boolean mask."""
+    if values is None:
+        return default
+    if isinstance(values, pd.Series):
+        subset = values[mask].to_numpy()
+    elif isinstance(values, np.ndarray):
+        subset = values[np.asarray(mask, dtype=bool)]
+    else:
+        return default if pd.isna(values) else values
+    for value in subset:
+        if not pd.isna(value):
+            return value
+    return default
+
+
+def _default_linewidth() -> float:
+    import matplotlib.pyplot as plt
+
+    return float(plt.rcParams["lines.linewidth"])
+
+
+def _step_segments(xs: np.ndarray, ys: np.ndarray, where: str) -> list:
+    """Split a step path into ``([(x0, y0), (x1, y1)], source)`` sub-segments."""
+    segments: list = []
+    for index in range(len(xs) - 1):
+        x0, x1 = xs[index], xs[index + 1]
+        y0, y1 = ys[index], ys[index + 1]
+        if where == "post":
+            points = [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1))]
+        elif where == "pre":
+            points = [((x0, y0), (x0, y1)), ((x0, y1), (x1, y1))]
+        elif where == "mid":
+            xm = (x0 + x1) / 2.0
+            points = [
+                ((x0, y0), (xm, y0)),
+                ((xm, y0), (xm, y1)),
+                ((xm, y1), (x1, y1)),
+            ]
+        else:
+            raise ValueError(f"Unknown step position: {where!r}")
+        segments.extend(([start, end], index) for start, end in points)
+    return segments
+
+
+def _row_channel(values: Any, indices: np.ndarray) -> Any:
+    """Return a per-row channel array restricted to ``indices``."""
+    if values is None:
+        return None
+    if isinstance(values, np.ndarray):
+        return values[indices]
+    return np.full(len(indices), values)
+
+
+def _draw_varying_lines(
+    ax: Axes,
+    x: Any,
+    y: Any,
+    color: Any,
+    *,
+    alpha: Any = None,
+    width: Any = None,
+    style: Any = None,
+    zorder: int = 0,
+    polar: bool = False,
+    step: str | None = None,
+) -> None:
+    """Draw lines whose ``alpha`` / ``width`` / ``style`` vary per segment.
+
+    ``plot()`` rejects array linewidths and colours, so each colour group is
+    drawn as a ``LineCollection``. A segment between points *i* and *i+1* uses
+    point *i*'s channel value; segments touching ``NaN`` are skipped.
+    """
+    x_arr = np.asarray(x.values if isinstance(x, pd.Series) else x, dtype=float)
+    y_arr = np.asarray(y.values if isinstance(y, pd.Series) else y, dtype=float)
+
+    if isinstance(color, pd.Series):
+        color_arr = color.to_numpy()
+        groups = [value for value in color.unique() if not pd.isna(value)]
+    else:
+        color_arr = None
+        groups = [color]
+
+    default_width = _default_linewidth()
+    for group in groups:
+        if color_arr is None:
+            indices = np.arange(len(x_arr))
+        else:
+            indices = np.flatnonzero(color_arr == group)
+        if len(indices) < 2:
+            continue
+
+        if step is None and not polar:
+            ordered = indices[np.argsort(x_arr[indices], kind="stable")]
+        else:
+            ordered = indices
+        xs = x_arr[ordered]
+        ys = y_arr[ordered]
+
+        alpha_values = _row_channel(alpha, ordered)
+        width_values = _row_channel(width, ordered)
+        style_values = _row_channel(style, ordered)
+
+        if step is not None:
+            segments = _step_segments(xs, ys, step)
+        else:
+            segments = [
+                ([(xs[index], ys[index]), (xs[index + 1], ys[index + 1])], index)
+                for index in range(len(xs) - 1)
+            ]
+            if polar:
+                segments.append(([(xs[-1], ys[-1]), (xs[0], ys[0])], len(xs) - 1))
+
+        drawn: list = []
+        segment_alpha: list = []
+        segment_width: list = []
+        segment_style: list = []
+        for points, source in segments:
+            if any(pd.isna(value) for point in points for value in point):
+                continue
+            drawn.append(points)
+            if alpha_values is not None:
+                segment_alpha.append(alpha_values[source])
+            if width_values is not None:
+                segment_width.append(width_values[source])
+            if style_values is not None:
+                segment_style.append(style_values[source])
+
+        if not drawn:
+            continue
+
+        collection_kwargs: dict[str, Any] = {"zorder": zorder}
+        if group is not None:
+            collection_kwargs["colors"] = group
+        if alpha_values is not None:
+            collection_kwargs["alpha"] = np.asarray(segment_alpha, dtype=float)
+        if width_values is not None:
+            widths = np.asarray(segment_width, dtype=float)
+            collection_kwargs["linewidths"] = np.where(
+                np.isnan(widths), default_width, widths
+            )
+        if style_values is not None:
+            collection_kwargs["linestyles"] = [
+                "-" if pd.isna(value) else value for value in segment_style
+            ]
+        ax.add_collection(LineCollection(drawn, **collection_kwargs))
 
 
 def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
@@ -61,12 +292,15 @@ def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
     if size is not None:
         resolved_size = size.values if isinstance(size, pd.Series) else size
 
-    # Resolve alpha to scalar
-    resolved_alpha = None
+    # Resolve alpha to a scalar or a per-point array
+    alpha_values = None
     if alpha is not None:
-        resolved_alpha = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if resolved_alpha is not None:
-            resolved_alpha = float(resolved_alpha)
+        resolved_alpha = resolve_alpha_values(alpha)
+        alpha_values = (
+            resolved_alpha.to_numpy()
+            if isinstance(resolved_alpha, pd.Series)
+            else resolved_alpha
+        )
 
     # Dodge positions when color grouping is active
     if geom.dodge > 0 and color is not None and isinstance(color, pd.Series):
@@ -106,8 +340,12 @@ def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
             if resolved_size is not None:
                 s_vals = resolved_size[mask] if isinstance(resolved_size, (pd.Series, np.ndarray)) else resolved_size
                 kwargs["s"] = s_vals.values if isinstance(s_vals, pd.Series) else s_vals
-            if resolved_alpha is not None:
-                kwargs["alpha"] = resolved_alpha
+            if alpha_values is not None:
+                kwargs["alpha"] = (
+                    alpha_values[np.asarray(mask, dtype=bool)]
+                    if isinstance(alpha_values, np.ndarray)
+                    else alpha_values
+                )
             ax.scatter(x_vals[mask.values], y_vals[mask.values], **kwargs)
     else:
         kwargs: dict[str, Any] = {"zorder": order, "s": 20, "edgecolors": "black", "linewidths": 0.5}
@@ -118,8 +356,8 @@ def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
         if resolved_marker is not None:
             m = resolved_marker.iloc[0] if isinstance(resolved_marker, pd.Series) else resolved_marker
             kwargs["marker"] = m
-        if resolved_alpha is not None:
-            kwargs["alpha"] = resolved_alpha
+        if alpha_values is not None:
+            kwargs["alpha"] = alpha_values
         ax.scatter(x_vals, y_vals, **kwargs)
 
 
@@ -155,24 +393,42 @@ def render_line(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None
     if x is None or y is None:
         raise ValueError("GeomLine requires both x and y channels")
 
-    kwargs: dict[str, Any] = {"zorder": order}
-
     color = layer_spec.visual_mapping.get("color")
     style = layer_spec.visual_mapping.get("style")
     width = layer_spec.visual_mapping.get("width")
     alpha = layer_spec.visual_mapping.get("alpha")
 
-    if style is not None:
-        kwargs["linestyle"] = _resolve_constant(style) if isinstance(style, pd.Series) else style
-    if width is not None:
-        kwargs["linewidth"] = _resolve_constant(width) if isinstance(width, pd.Series) else width
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    style_val = _style_channel(style)
+    width_val = _channel_value(width, resolve_width_values) if width is not None else None
+    alpha_val = _channel_value(alpha, resolve_alpha_values) if alpha is not None else None
+    resolved = resolve_color_series(color) if color is not None else None
 
-    if color is not None:
-        resolved = resolve_color_series(color)
+    if any(
+        isinstance(value, np.ndarray)
+        for value in (alpha_val, width_val, style_val)
+    ):
+        _draw_varying_lines(
+            ax,
+            x,
+            y,
+            resolved,
+            alpha=alpha_val,
+            width=width_val,
+            style=style_val,
+            zorder=order,
+            polar=isinstance(coord, CoordPolar),
+        )
+        return
+
+    kwargs: dict[str, Any] = {"zorder": order}
+    if style_val is not None:
+        kwargs["linestyle"] = style_val
+    if width_val is not None:
+        kwargs["linewidth"] = width_val
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
+
+    if resolved is not None:
         if isinstance(resolved, pd.Series) and resolved.nunique() > 1:
             _draw_lines_grouped(ax, x, y, resolved, kwargs, polar=isinstance(coord, CoordPolar))
             return
@@ -212,48 +468,62 @@ def render_bar(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
 
     width = layer_spec.visual_mapping.get("width")
     if width is not None:
-        kwargs["width"] = _resolve_constant(width) if isinstance(width, pd.Series) else width
+        width_val = _channel_value(width, resolve_width_values)
+        if width_val is not None:
+            kwargs["width"] = width_val
 
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _channel_value(alpha, resolve_alpha_values) if alpha is not None else None
+    if alpha_val is not None and not isinstance(alpha_val, np.ndarray):
+        kwargs["alpha"] = alpha_val
 
     position = getattr(layer_spec.geom, "position", "identity")
     if position in ("stack", "fill"):
         y_adj, bottom = _stack_values(x, y, fill=(position == "fill"))
         kwargs["bottom"] = bottom
         y = y_adj
-    ax.bar(x, y, **kwargs)
+    bars = ax.bar(x, y, **kwargs)
+    if isinstance(alpha_val, np.ndarray):
+        for patch, value in zip(bars.patches, alpha_val):
+            patch.set_alpha(float(value))
 
 
-def _draw_areas_grouped(ax, x, y, color_series, kwargs, polar=False):
+def _draw_areas_grouped(ax, x, y, color_series, kwargs, alpha=None, polar=False):
+    x_arr = np.asarray(x.values if isinstance(x, pd.Series) else x)
+    y_arr = np.asarray(y.values if isinstance(y, pd.Series) else y)
+    color_arr = np.asarray(color_series)
     for c_val in color_series.unique():
         if pd.isna(c_val):
             continue
-        mask = color_series == c_val
-        xg = x[mask] if isinstance(x, pd.Series) else pd.Series(x)[mask]
-        yg = y[mask] if isinstance(y, pd.Series) else pd.Series(y)[mask]
-        valid = ~(pd.isna(xg) | pd.isna(yg))
-        xs, ys = xg[valid], yg[valid]
+        mask = color_arr == c_val
+        xs = x_arr[mask]
+        ys = y_arr[mask]
+        valid = ~(pd.isna(xs) | pd.isna(ys))
+        xs = xs[valid]
+        ys = ys[valid]
         if len(xs) < 2:
             continue
-        order = np.argsort(xs.values, kind="stable")
+        order = np.argsort(xs, kind="stable")
+        xs = xs[order]
+        ys = ys[order]
         kw = dict(kwargs)
+        if alpha is not None:
+            kw["alpha"] = alpha[np.asarray(mask, dtype=bool)][valid][order]
         if polar:
             kw["facecolor"] = c_val
             kw.pop("color", None)
-            sorted_xs = xs.values[order]
-            sorted_ys = ys.values[order]
-            ax.fill(
-                np.append(sorted_xs, sorted_xs[0]),
-                np.append(sorted_ys, sorted_ys[0]),
-                **kw,
-            )
+            if isinstance(kw.get("alpha"), np.ndarray):
+                ax.fill_between(
+                    np.append(xs, xs[0]),
+                    np.append(ys, ys[0]),
+                    0,
+                    **kw,
+                )
+            else:
+                ax.fill(np.append(xs, xs[0]), np.append(ys, ys[0]), **kw)
         else:
             kw["color"] = c_val
-            ax.fill_between(xs.values[order], ys.values[order], 0, **kw)
+            ax.fill_between(xs, ys, 0, **kw)
 
 
 def render_area(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
@@ -265,16 +535,16 @@ def render_area(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None
     kwargs: dict[str, Any] = {"zorder": order}
 
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _channel_value(alpha, resolve_alpha_values) if alpha is not None else None
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
+    alpha_arr = alpha_val if isinstance(alpha_val, np.ndarray) else None
 
     color = layer_spec.visual_mapping.get("color")
     if color is not None:
         resolved = resolve_color_series(color)
         if isinstance(resolved, pd.Series) and resolved.nunique() > 1:
-            _draw_areas_grouped(ax, x, y, resolved, kwargs,
+            _draw_areas_grouped(ax, x, y, resolved, kwargs, alpha=alpha_arr,
                                 polar=isinstance(coord, CoordPolar))
             return
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
@@ -284,7 +554,10 @@ def render_area(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None
         y_vals = np.append(y.values, y.values[0])
         fill_kw = {"facecolor": kwargs.pop("color", None)} if "color" in kwargs else {}
         fill_kw.update(kwargs)
-        ax.fill(x_vals, y_vals, **fill_kw)
+        if isinstance(fill_kw.get("alpha"), np.ndarray):
+            ax.fill_between(x_vals, y_vals, 0, **fill_kw)
+        else:
+            ax.fill(x_vals, y_vals, **fill_kw)
     else:
         ax.fill_between(x, y, 0, **kwargs)
 
@@ -312,10 +585,9 @@ def render_polygon(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> N
         )
 
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(alpha, "alpha", geom, resolve_alpha_values)
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     if geom.edgealpha is not None:
         kwargs["edgecolor"] = to_rgba(geom.edgecolor, geom.edgealpha)
@@ -342,10 +614,9 @@ def render_ribbon(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
 
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _channel_value(alpha, resolve_alpha_values) if alpha is not None else None
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     ax.fill_between(x, ymin, ymax, **kwargs)
 
@@ -367,22 +638,27 @@ def render_function_line(ax: Axes, layer_spec: LayerSpec, order: int, coord=None
             kwargs["color"] = resolved
 
     style = layer_spec.visual_mapping.get("style")
-    if style is not None:
-        kwargs["linestyle"] = _resolve_constant(style) if isinstance(style, pd.Series) else style
+    style_val = _constant_style(style, layer_spec.geom)
+    if style_val is not None:
+        kwargs["linestyle"] = style_val
 
     width = layer_spec.visual_mapping.get("width")
-    if width is not None:
-        kwargs["linewidth"] = _resolve_constant(width) if isinstance(width, pd.Series) else width
+    width_val = _requires_constant(
+        width, "width", layer_spec.geom, resolve_width_values
+    )
+    if width_val is not None:
+        kwargs["linewidth"] = width_val
 
     label = layer_spec.visual_mapping.get("label")
     if label is not None:
         kwargs["label"] = _resolve_constant(label) if isinstance(label, pd.Series) else label
 
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(
+        alpha, "alpha", layer_spec.geom, resolve_alpha_values
+    )
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     if isinstance(x, pd.Series) and len(x) > 0:
         x_min, x_max = float(x.min()), float(x.max())
@@ -429,6 +705,10 @@ def render_text(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None
     angle = layer_spec.visual_mapping.get("angle")
     bbox = layer_spec.visual_mapping.get("bbox")
 
+    alpha_values = resolve_alpha_values(alpha) if alpha is not None else None
+    if isinstance(alpha_values, pd.Series):
+        alpha_values = alpha_values.to_numpy()
+
     x_vals = x.values if isinstance(x, pd.Series) else [x]
     y_vals = y.values if isinstance(y, pd.Series) else [y]
     labels = label.values if isinstance(label, pd.Series) else [label]
@@ -441,9 +721,9 @@ def render_text(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None
         if size is not None:
             s = size.values[i] if isinstance(size, pd.Series) else size
             kw["fontsize"] = s
-        if alpha is not None:
-            a = alpha.values[i] if isinstance(alpha, pd.Series) else alpha
-            kw["alpha"] = float(a)
+        if alpha_values is not None:
+            a = alpha_values[i] if isinstance(alpha_values, np.ndarray) else alpha_values
+            kw["alpha"] = a
         if angle is not None:
             a = angle.values[i] if isinstance(angle, pd.Series) else angle
             kw["rotation"] = float(a)
@@ -483,14 +763,18 @@ def render_errorbar(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> 
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
 
     width = layer_spec.visual_mapping.get("width")
-    if width is not None:
-        kwargs["capsize"] = _resolve_constant(width) if isinstance(width, pd.Series) else width
+    width_val = _requires_constant(
+        width, "width", layer_spec.geom, resolve_width_values
+    )
+    if width_val is not None:
+        kwargs["capsize"] = width_val
 
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(
+        alpha, "alpha", layer_spec.geom, resolve_alpha_values
+    )
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     ax.errorbar(x_vals, y_vals, yerr=[yerr_lower, yerr_upper], **kwargs)
 
@@ -549,19 +833,25 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
 
     geom = layer_spec.geom  # GeomBox
     color = layer_spec.visual_mapping.get("color")
-    alpha_val = layer_spec.visual_mapping.get("alpha")
+    alpha = layer_spec.visual_mapping.get("alpha")
+    width = layer_spec.visual_mapping.get("width")
+    style = layer_spec.visual_mapping.get("style")
+
+    alpha_values = resolve_alpha_values(alpha) if alpha is not None else None
+    width_values = resolve_width_values(width) if width is not None else None
+    style_values = _style_channel(style)
+
     x_labels = x.astype(str) if not pd.api.types.is_string_dtype(x) else x
-    color_map: dict = {}
 
     if color is not None and isinstance(color, pd.Series):
         color_vals = color.astype(str)
         all_series = list(color_vals.unique())
-        color_map = _build_color_map(color)
         groups = _sort_and_filter_groups(x_labels, geom.sort_mode, geom.smush, y_series=y)
         n_series = len(all_series)
         positions: list[float] = []
         data_vals: list = []
         series_for_pos: list[str] = []
+        masks: list = []
 
         for gi, group in enumerate(groups):
             center = gi + 1
@@ -576,19 +866,28 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
                 positions.append(pos)
                 data_vals.append(subset.values)
                 series_for_pos.append(sname)
+                masks.append(mask)
 
+        widths = [
+            _first_in_mask(width_values, mask, geom.box_width) / n_series * 0.85
+            for mask in masks
+        ]
         bp = ax.boxplot(
             data_vals,
             positions=positions,
-            widths=geom.box_width / n_series * 0.85,
+            widths=widths,
             patch_artist=True,
             showfliers=geom.showfliers,
             showmeans=geom.showmeans,
             zorder=order,
         )
 
-        _apply_box_colors(bp, series_for_pos, all_series, alpha_val)
+        box_alphas = [_first_in_mask(alpha_values, mask, None) for mask in masks]
+        _apply_box_colors(bp, series_for_pos, all_series, box_alphas)
         _style_box_lines(bp)
+        _apply_box_linestyles(
+            bp, [_first_in_mask(style_values, mask, None) for mask in masks]
+        )
 
         tick_positions = [i + 1 for i in range(len(groups))]
         ax.set_xticks(tick_positions)
@@ -601,11 +900,16 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
             raise ValueError("No data groups with sufficient samples for GeomBox")
         groups = [g for g, d in zip(groups, data_vals) if len(d) >= geom.min_box_n]
         positions = list(range(1, len(groups) + 1))
+        masks = [x_labels == g for g in groups]
 
+        widths = [
+            _first_in_mask(width_values, mask, geom.box_width) * 0.85
+            for mask in masks
+        ]
         bp = ax.boxplot(
             data_vals,
             positions=positions,
-            widths=geom.box_width * 0.85,
+            widths=widths,
             patch_artist=True,
             showfliers=geom.showfliers,
             showmeans=geom.showmeans,
@@ -613,6 +917,12 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
         )
 
         _style_box_lines(bp)
+        _apply_box_alphas(
+            bp["boxes"], [_first_in_mask(alpha_values, mask, None) for mask in masks]
+        )
+        _apply_box_linestyles(
+            bp, [_first_in_mask(style_values, mask, None) for mask in masks]
+        )
 
         ax.set_xticks(positions)
         ax.set_xticklabels(groups)
@@ -623,6 +933,26 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
             n = len(vals)
             vmax = float(np.nanmax(vals)) if len(vals) > 0 else 0
             ax.text(pos, vmax, f"n={n}", ha="center", va="bottom", fontsize=7, zorder=order + 1)
+
+
+def _apply_box_linestyles(bp, styles):
+    """Apply per-box linestyles to the box, median, whisker, and cap artists."""
+    for index, style in enumerate(styles):
+        if style is None:
+            continue
+        artists = [bp["boxes"][index], bp["medians"][index]]
+        for offset in (2 * index, 2 * index + 1):
+            artists.append(bp["whiskers"][offset])
+            artists.append(bp["caps"][offset])
+        for artist in artists:
+            artist.set_linestyle(style)
+
+
+def _apply_box_alphas(boxes, alphas):
+    """Apply per-box alpha values to box patches."""
+    for patch, alpha in zip(boxes, alphas):
+        if alpha is not None:
+            patch.set_alpha(float(alpha))
 
 
 def _style_box_lines(bp):
@@ -640,19 +970,17 @@ def _style_box_lines(bp):
             mean.set_markeredgecolor("black")
 
 
-def _apply_box_colors(bp, series_for_pos, all_series, alpha_val):
+def _apply_box_colors(bp, series_for_pos, all_series, alphas):
     """Apply categorical colors to boxplot patches and set black outlines."""
     import matplotlib.pyplot as plt
     cycle = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     color_map = {s: cycle[i % len(cycle)] for i, s in enumerate(all_series)}
-    for patch, sname in zip(bp["boxes"], series_for_pos):
+    for patch, sname, alpha in zip(bp["boxes"], series_for_pos, alphas):
         patch.set_facecolor(color_map[sname])
         patch.set_edgecolor("black")
         patch.set_linewidth(0.5)
-        if alpha_val is not None:
-            a = _resolve_constant(alpha_val) if isinstance(alpha_val, pd.Series) else alpha_val
-            if a is not None:
-                patch.set_alpha(float(a))
+        if alpha is not None and not pd.isna(alpha):
+            patch.set_alpha(float(alpha))
 
 
 def _style_violin_lines(parts):
@@ -664,19 +992,17 @@ def _style_violin_lines(parts):
             coll.set_linewidth(0.5)
 
 
-def _apply_violin_colors(bodies, series_for_pos, all_series, alpha_val):
+def _apply_violin_colors(bodies, series_for_pos, all_series, alphas):
     """Apply categorical colors to violin bodies with black outline and alpha=1 default."""
     import matplotlib.pyplot as plt
     cycle = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     color_map = {s: cycle[i % len(cycle)] for i, s in enumerate(all_series)}
-    for body, sname in zip(bodies, series_for_pos):
+    for body, sname, alpha in zip(bodies, series_for_pos, alphas):
         body.set_facecolor(color_map[sname])
         body.set_edgecolor("black")
         body.set_linewidth(0.5)
-        if alpha_val is not None:
-            a = _resolve_constant(alpha_val) if isinstance(alpha_val, pd.Series) else alpha_val
-            if a is not None:
-                body.set_alpha(float(a))
+        if alpha is not None and not pd.isna(alpha):
+            body.set_alpha(float(alpha))
         else:
             body.set_alpha(1.0)
 
@@ -691,7 +1017,8 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
 
     geom = layer_spec.geom  # GeomViolin
     color = layer_spec.visual_mapping.get("color")
-    alpha_val = layer_spec.visual_mapping.get("alpha")
+    alpha = layer_spec.visual_mapping.get("alpha")
+    alpha_values = resolve_alpha_values(alpha) if alpha is not None else None
     x_labels = x.astype(str) if not pd.api.types.is_string_dtype(x) else x
 
     if color is not None and isinstance(color, pd.Series):
@@ -703,6 +1030,7 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
         positions: list[float] = []
         data_vals: list = []
         series_for_pos: list[str] = []
+        masks: list = []
 
         for gi, group in enumerate(groups):
             center = gi + 1
@@ -717,6 +1045,7 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
                 positions.append(pos)
                 data_vals.append(subset.values)
                 series_for_pos.append(sname)
+                masks.append(mask)
 
         parts = ax.violinplot(
             data_vals,
@@ -724,7 +1053,12 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
             showmedians=geom.show_medians,
             widths=total_width / n_series,
         )
-        _apply_violin_colors(parts.get("bodies", []), series_for_pos, all_series, alpha_val)
+        _apply_violin_colors(
+            parts.get("bodies", []),
+            series_for_pos,
+            all_series,
+            [_first_in_mask(alpha_values, mask, None) for mask in masks],
+        )
         _style_violin_lines(parts)
         tick_positions = [i + 1 for i in range(len(groups))]
         ax.set_xticks(tick_positions)
@@ -735,6 +1069,7 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
         data_vals = [d for d in data_vals if len(d) > 0]
         groups = [g for g, d in zip(groups, data_vals) if len(d) > 0]
         positions = list(range(1, len(groups) + 1))
+        masks = [x_labels == g for g in groups]
 
         parts = ax.violinplot(data_vals, positions=positions, showmedians=geom.show_medians)
         _style_violin_lines(parts)
@@ -745,15 +1080,12 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
     if color is not None and isinstance(color, pd.Series):
         pass
     else:
-        for body in parts.get("bodies", []):
+        alphas = [_first_in_mask(alpha_values, mask, None) for mask in masks]
+        for body, alpha in zip(parts.get("bodies", []), alphas):
             body.set_edgecolor("black")
             body.set_linewidth(0.5)
-            if alpha_val is not None:
-                a = _resolve_constant(alpha_val) if isinstance(alpha_val, pd.Series) else alpha_val
-                if a is not None:
-                    body.set_alpha(float(a))
-                else:
-                    body.set_alpha(1.0)
+            if alpha is not None and not pd.isna(alpha):
+                body.set_alpha(float(alpha))
             else:
                 body.set_alpha(1.0)
 
@@ -767,16 +1099,17 @@ def render_abline(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
         resolved = resolve_color_series(color)
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
     style = layer_spec.visual_mapping.get("style")
-    if style is not None:
-        kwargs["linestyle"] = _resolve_constant(style) if isinstance(style, pd.Series) else style
+    style_val = _constant_style(style, geom)
+    if style_val is not None:
+        kwargs["linestyle"] = style_val
     width = layer_spec.visual_mapping.get("width")
-    if width is not None:
-        kwargs["linewidth"] = _resolve_constant(width) if isinstance(width, pd.Series) else width
+    width_val = _requires_constant(width, "width", geom, resolve_width_values)
+    if width_val is not None:
+        kwargs["linewidth"] = width_val
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(alpha, "alpha", geom, resolve_alpha_values)
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     if geom.slope is not None:
         ax.axline(xy1=(0, geom.intercept), slope=geom.slope, **kwargs)
@@ -799,10 +1132,11 @@ def render_hspan(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
         resolved = resolve_color_series(color)
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(
+        alpha, "alpha", layer_spec.geom, resolve_alpha_values
+    )
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     ax.axhspan(ymin_val, ymax_val, **kwargs)
 
@@ -822,10 +1156,11 @@ def render_vspan(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
         resolved = resolve_color_series(color)
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(
+        alpha, "alpha", layer_spec.geom, resolve_alpha_values
+    )
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     ax.axvspan(xmin_val, xmax_val, **kwargs)
 
@@ -851,10 +1186,11 @@ def render_rect(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None
         resolved = resolve_color_series(color)
         kwargs["facecolor"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(
+        alpha, "alpha", layer_spec.geom, resolve_alpha_values
+    )
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     rect = Rectangle(
         (xmin_val, ymin_val),
@@ -872,29 +1208,47 @@ def render_step_line(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) ->
         raise ValueError("GeomStepLine requires both x and y channels")
 
     geom = layer_spec.geom  # GeomStepLine
+    color = layer_spec.visual_mapping.get("color")
+    style = layer_spec.visual_mapping.get("style")
+    width = layer_spec.visual_mapping.get("width")
+    alpha = layer_spec.visual_mapping.get("alpha")
+
+    style_val = _style_channel(style)
+    width_val = _channel_value(width, resolve_width_values) if width is not None else None
+    alpha_val = _channel_value(alpha, resolve_alpha_values) if alpha is not None else None
+    resolved = resolve_color_series(color) if color is not None else None
+
+    if any(
+        isinstance(value, np.ndarray)
+        for value in (alpha_val, width_val, style_val)
+    ):
+        _draw_varying_lines(
+            ax,
+            x,
+            y,
+            resolved,
+            alpha=alpha_val,
+            width=width_val,
+            style=style_val,
+            zorder=order,
+            step=geom.where,
+        )
+        return
+
     kwargs: dict[str, Any] = {"zorder": order, "drawstyle": f"steps-{geom.where}", "color": "black"}
 
-    color = layer_spec.visual_mapping.get("color")
-    if color is not None:
-        resolved = resolve_color_series(color)
+    if resolved is not None:
         if isinstance(resolved, pd.Series) and resolved.nunique() > 1:
             _draw_lines_grouped(ax, x, y, resolved, kwargs)
             return
         kwargs["color"] = _resolve_constant(resolved) if isinstance(resolved, pd.Series) else resolved
 
-    style = layer_spec.visual_mapping.get("style")
-    if style is not None:
-        kwargs["linestyle"] = _resolve_constant(style) if isinstance(style, pd.Series) else style
-
-    width = layer_spec.visual_mapping.get("width")
-    if width is not None:
-        kwargs["linewidth"] = _resolve_constant(width) if isinstance(width, pd.Series) else width
-
-    alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    if style_val is not None:
+        kwargs["linestyle"] = style_val
+    if width_val is not None:
+        kwargs["linewidth"] = width_val
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     x_vals = x.values if isinstance(x, pd.Series) else x
     y_vals = y.values if isinstance(y, pd.Series) else y
@@ -950,11 +1304,9 @@ def render_site_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -
         resolved_color = resolved_color.fillna(_NEUTRAL_COLOR)
     resolved_marker = resolve_marker_series(shape) if shape is not None else None
     resolved_size = size.values if isinstance(size, pd.Series) else size
-    resolved_alpha = None
-    if alpha is not None:
-        resolved_alpha = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if resolved_alpha is not None:
-            resolved_alpha = float(resolved_alpha)
+    alpha_values = resolve_alpha_values(alpha) if alpha is not None else None
+    if isinstance(alpha_values, pd.Series):
+        alpha_values = alpha_values.to_numpy()
 
     if resolved_marker is not None and isinstance(resolved_marker, pd.Series) and resolved_marker.nunique() > 1:
         for mkr in resolved_marker.unique():
@@ -967,8 +1319,12 @@ def render_site_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -
             if resolved_size is not None:
                 s_vals = resolved_size[mask] if isinstance(resolved_size, (pd.Series, np.ndarray)) else resolved_size
                 kwargs["s"] = s_vals.values if isinstance(s_vals, pd.Series) else s_vals
-            if resolved_alpha is not None:
-                kwargs["alpha"] = resolved_alpha
+            if alpha_values is not None:
+                kwargs["alpha"] = (
+                    alpha_values[np.asarray(mask, dtype=bool)]
+                    if isinstance(alpha_values, np.ndarray)
+                    else alpha_values
+                )
             ax.scatter(x_vals[mask.values], y_vals[mask.values], **kwargs)
     else:
         kwargs = dict(base_kwargs)
@@ -979,8 +1335,8 @@ def render_site_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -
         if resolved_marker is not None:
             m = resolved_marker.iloc[0] if isinstance(resolved_marker, pd.Series) else resolved_marker
             kwargs["marker"] = m
-        if resolved_alpha is not None:
-            kwargs["alpha"] = resolved_alpha
+        if alpha_values is not None:
+            kwargs["alpha"] = alpha_values
         ax.scatter(x_vals, y_vals, **kwargs)
 
 
@@ -1012,10 +1368,9 @@ def render_boundary(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> 
     kwargs["linestyle"] = geom.edgestyle
     kwargs["linewidth"] = geom.edgewidth
     alpha = layer_spec.visual_mapping.get("alpha")
-    if alpha is not None:
-        alpha_val = _resolve_constant(alpha) if isinstance(alpha, pd.Series) else alpha
-        if alpha_val is not None:
-            kwargs["alpha"] = float(alpha_val)
+    alpha_val = _requires_constant(alpha, "alpha", geom, resolve_alpha_values)
+    if alpha_val is not None:
+        kwargs["alpha"] = alpha_val
 
     # NaN-separated multipart paths stay open (matplotlib breaks at NaN);
     # otherwise close the ring for a continuous outline.

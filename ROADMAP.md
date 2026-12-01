@@ -733,6 +733,9 @@ WP: `23_1_legend_channels` (implemented, review pending; `core.channels`
 marker/linestyle/alpha/width resolvers, renderer-free `core.legend` extraction
 with composite child traversal, optional `settings["legend"]` channel selection,
 alpha-aware handles, dashboard parity, and `legend.png` opt-out). WP:
-`23_2_render_channel_bindings` (open; handler-level column bindings for `alpha`,
-`width`, and `style`, including chart-failure matrix coverage). The version bump
-and tag are a separate release commit.
+`23_2_render_channel_bindings` (implemented, review pending; handler-level
+column bindings for `alpha`, `width`, and `style` - per-element point/bar/box/
+violin/area/ribbon alpha, per-bar and per-box width, per-box linestyles, and
+per-segment `LineCollection` lines - plus precise single-artist `ValueError`s and
+the chart-failure matrix coverage). The version bump and tag are a separate
+release commit.

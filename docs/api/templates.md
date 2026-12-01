@@ -183,12 +183,23 @@ boxplot layer and a `GeomPoint` jittered point layer (dodged to the box
 positions). See `GeomBox`/`GeomPoint` in [core](core.md#geoms) for the
 parameters.
 
+`style`, `width`, and `alpha` accept a column or constant on the box layer:
+`width` overrides `box_width` per box (dodge scaling kept), `style` sets the
+box/median/whisker/cap linestyles, and `alpha` sets the patch alpha. The point
+layer keeps its own per-point alpha; it ignores `width`/`style`. A categorical
+`x` is still rejected by the point layer's jitter (pre-existing limitation).
+
 **Defaults:** `{"figsize": (10, 6), "xscale": "linear", "yscale": "linear", "grid": True}`.
 
 ### `timeseries(mapping=None, scales=None)`
 
 Line + point template using `GeomLine` and `GeomPoint`, sharing `mapping` and
 `scales`.
+
+`style`, `width`, and `alpha` accept columns on the line layer and are drawn
+per segment (each series becomes a `LineCollection`); constants keep the plain
+`Line2D` output. See
+[renderers — column-bound channels](renderers.md#column-bound-channels).
 
 **Defaults:** `{"figsize": (10, 6), "xscale": "linear", "yscale": "linear", "y2scale": "linear", "time_format": "%Y-%m-%d", "grid": True}`.
 
@@ -249,7 +260,9 @@ Radar/star template (`GeomArea` + `GeomLine` with `StatRadar`,
 
 These prepend reference/annotation layers to a final data point layer and
 stamp hydrogeochemical default settings. The point layer takes the provided
-`mapping`/`scales`; the reference layers use constant mappings.
+`mapping`/`scales`; the reference layers use constant mappings. A mapped
+`alpha` column or constant applies to the data points; the reference layers
+only accept a constant `alpha`.
 
 ### `npr_nnp(mapping=None, npr_crit=3, nnp_crit=20, scales=None)`
 
@@ -337,8 +350,9 @@ of this section remain direct compatibility entry points.
 | `point_size` | `None` | Constant marker size on the point layers. |
 
 The frame must contain the six ion columns (or the columns named by
-`left_tri` / `right_tri`). `mapping` may add visual channels such as `color`
-or `marker`.
+`left_tri` / `right_tri`). `mapping` may add visual channels such as `color`,
+`marker`, or `alpha`; an `alpha` column is applied per point in every one of
+the three point layers.
 
 ### `stiff_builder(mapping=None, settings=None, **_) -> TemplateRecipe`
 

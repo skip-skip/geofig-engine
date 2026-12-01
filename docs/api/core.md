@@ -374,7 +374,7 @@ required or optional; it is available for generic triaxis geoms and coords.
 | `GeomRibbon` | `ribbon` | `()` | `x`, `ymin`, `ymax` | `color`, `alpha` |
 | `GeomText` | `text` | `()` | `x`, `y`, `label` | `color`, `size`, `alpha`, `angle`, `bbox` |
 | `GeomErrorbar` | `errorbar` | `()` | `x`, `y`, `ymin`, `ymax` | `color`, `width`, `alpha` |
-| `GeomBox` | `box` | `(showfliers=True, showmeans=False, show_n=False, min_box_n=1, is_horizontal=False, sort_mode="none", smush=False, box_width=0.8)` | `x`, `y` | `color`, `alpha` |
+| `GeomBox` | `box` | `(showfliers=True, showmeans=False, show_n=False, min_box_n=1, is_horizontal=False, sort_mode="none", smush=False, box_width=0.8)` | `x`, `y` | `color`, `alpha`, `style`, `width` |
 | `GeomViolin` | `violin` | `(show_medians=True, sort_mode="none", smush=False)` | `x`, `y` | `color`, `alpha` |
 | `GeomStepLine` | `step_line` | `(where="pre")` | `x`, `y` | `color`, `style`, `width`, `alpha` |
 | `GeomAbline` | `abline` | `(slope=None, intercept=0.0, x1=None, y1=None, x2=None, y2=None)` — exactly one of slope+intercept or two-point; raises `ValueError` otherwise | — | `color`, `style`, `width`, `alpha` |
@@ -394,6 +394,10 @@ required or optional; it is available for generic triaxis geoms and coords.
   ordering/spacing; `show_n` appends counts to category labels; `min_box_n`
   drops groups below the threshold. `box_width` is the dodged box unit width
   used to align jittered points.
+- `alpha`, `width`, and `style` are declared as `column_or_value` bindings for
+  the geoms above. Whether a binding is honoured per element or only as a
+  constant is a handler detail; see
+  [renderers.md](renderers.md#column-bound-channels) for the per-geom matrix.
 
 ---
 

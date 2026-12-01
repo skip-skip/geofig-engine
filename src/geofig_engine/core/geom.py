@@ -246,7 +246,7 @@ class GeomBox(Geom):
         super().__init__(
             name="box",
             required_channels=("x", "y"),
-            optional_channels=("color", "alpha"),
+            optional_channels=("color", "alpha", "style", "width"),
         )
 
 
