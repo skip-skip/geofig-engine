@@ -781,6 +781,14 @@ Unified recipe model (Phase 23 WP4, v0.8.0):
   `data_row_count` constraints are enforced by the shared metadata validator.
 - `SpecRecipe` warns at construction (`DeprecationWarning`) and is removed no
   earlier than geofig-engine 1.0.0.
+- Identity and capability closeout (Phase 23 WP7): a registry-key build passes
+  that key into `build_recipe_specs`, which stamps the top-level spec and every
+  child with it; direct recipe objects keep `"custom"`. Dashboard
+  `figure_id` / `template_hash` change for those seeded specs because template
+  name is structural, but the wire schema is unchanged. `piper` / `stiff` keep
+  `{"iterators": false, "facet": false}` while `triaxis` and other layer
+  templates keep both enabled, and the renderer's facet-with-child error names
+  the template as a capability error.
 
 Optional extras (pyproject):
 

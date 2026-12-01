@@ -684,9 +684,9 @@ normalizes three grouped numeric source columns into canonical `x` / `y` / `z`
 fractions or percentages, so triaxis coords and renderers can consume canonical
 channels without domain-specific column names. Later work packages generalize
 the ternary coord/frame into `CoordTriaxis`, seed a standalone `triaxis`
-template, build the unified recipe model, and finish the composite-template
-migration by moving Stiff onto a named vertex stat. Target: next MINOR release
-(v0.8.0).
+template, build the unified recipe model, finish the composite-template
+migration by moving Stiff onto a named vertex stat, and close out identity and
+capability negotiation. Target: next MINOR release (v0.8.0).
 
 WP: `23_wp1_canonical_z_and_triaxis_stat` (complete),
 `23_wp2_triaxis_coord_and_renderer` (complete; generic `CoordTriaxis`, settings-
@@ -704,6 +704,10 @@ children and a `StatIonFractions` diamond child, identical rendered output and
 `StatStiffVertices` derived step and `settings_from_data()` hook; the one-row
 contract is declared and enforced by the shared metadata validator; rendered
 PNG matches the pre-WP golden; `build_stiff_specs()` / `plot_stiff()` remain
-compatibility wrappers).
+compatibility wrappers), `23_wp7_capability_identity_and_compat` (complete;
+seeded specs inherit their registry key as `template_name`, children follow the
+parent, direct recipes keep `"custom"`, capability errors are metadata-driven,
+the renderer names templates in facet-with-children errors, and the dashboard
+hash/identity migration is documented without a wire-format change).
 
 ---

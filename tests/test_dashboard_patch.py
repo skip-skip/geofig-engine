@@ -61,6 +61,13 @@ def _valid_envelope(operations, revision=99, base_revision=None):
 
 
 class TestDataPatches:
+    def test_snapshot_uses_registry_key_identity(self):
+        specs = _bivariate()
+        payload = _snapshot(specs)
+
+        assert specs[0].template_name == "bivariate"
+        assert payload["figures"][0]["definition"]["template_name"] == "bivariate"
+
     def test_data_only_update_keeps_template_hash(self):
         old = _snapshot(_bivariate())
         frame = make_df()

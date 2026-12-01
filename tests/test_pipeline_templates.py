@@ -314,6 +314,49 @@ class TestLegacyRegistryKeys:
         with pytest.raises(TypeError, match="SpecRecipe"):
             recipe_from(object())
 
+    @pytest.mark.parametrize("key,data_factory,mapping", ALL_RENDER_CASES)
+    def test_seeded_specs_carry_registry_key(self, key, data_factory, mapping):
+        specs = build_template_specs(data_factory(), key, mapping=mapping)
+
+        assert specs
+        for spec in specs:
+            assert spec.template_name == key
+            assert all(child.template_name == key for child in spec.children)
+
+    def test_triaxis_seeded_spec_carries_registry_key(self):
+        specs = build_template_specs(
+            make_df(), "triaxis", mapping={"x": "x", "y": "y", "z": "val"}
+        )
+        assert specs[0].template_name == "triaxis"
+
+    def test_direct_recipe_keeps_custom_identity(self):
+        recipe = TemplateRecipe(
+            name="unregistered",
+            layers=[Layer(geom=GeomPoint(), mapping={"x": "x", "y": "y"})],
+        )
+        specs = build_template_specs(make_df(), recipe)
+        assert specs[0].template_name == "custom"
+
+    def test_renderer_facet_with_children_names_template(self):
+        from geofig_engine.core.facet import FacetWrap
+        from geofig_engine.renderers import MatplotlibRenderer
+
+        data = make_df()
+        child = FigureSpec(
+            data=data, mappings={}, settings={}, context={},
+            template_name="composite",
+        )
+        spec = FigureSpec(
+            data=data, mappings={}, settings={}, context={},
+            template_name="composite", facet=FacetWrap(by="group"),
+            children=(child,),
+        )
+
+        with pytest.raises(NotImplementedError, match="composite") as excinfo:
+            MatplotlibRenderer().render(spec)
+        assert "capability" in str(excinfo.value)
+        assert "facets" in str(excinfo.value)
+
     @pytest.mark.parametrize("key,mapping", LEGACY_RENDER_CASES)
     def test_legacy_factory_renders_via_pipeline(self, key, mapping):
         figures = render_template(data=make_df(), template=key, mapping=mapping)
@@ -388,16 +431,24 @@ class TestLegacyRegistryKeys:
         from geofig_engine.core.iterator import DimensionIterator
 
         iterator = DimensionIterator(channel="group", dimensions=["group"])
-        with pytest.raises(ValueError, match="Unsupported combination"):
+        with pytest.raises(
+            ValueError, match=r"Unsupported combination.*declared capability"
+        ) as excinfo:
             render_template(data=make_df(), template=key, iterators=[iterator])
+        assert "SpecRecipe" not in str(excinfo.value)
+        assert "v0.4.0" not in str(excinfo.value)
 
     @pytest.mark.parametrize("key", CAPABILITY_KEYS)
     def test_capability_keys_reject_facets(self, key):
         from geofig_engine.core.facet import Facet
 
         facet = Facet(name="group", by=("group",))
-        with pytest.raises(ValueError, match="Unsupported combination"):
+        with pytest.raises(
+            ValueError, match=r"Unsupported combination.*declared capability"
+        ) as excinfo:
             render_template(data=make_df(), template=key, facet=facet)
+        assert "SpecRecipe" not in str(excinfo.value)
+        assert "v0.4.0" not in str(excinfo.value)
 
 
 class TestLegacyVisualParity:

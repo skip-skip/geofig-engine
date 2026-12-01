@@ -55,6 +55,12 @@ than the next MAJOR** (>= 1.0.0).
   closed Stiff polygon vertices (`x` / `y`) and two divider endpoints
   (`divider_x` / `divider_y`) from six meq/L ion columns. Its JSON-safe `params`
   (`ions` / `ylim`) round-trip through `stat_to_dict` / `stat_from_dict`.
+- **Registry-key spec identity** (Phase 23 WP7): `build_template_specs()` now
+  passes a string template key through to the unified generator, so each
+  top-level spec and its children carry that key as `FigureSpec.template_name`.
+  Direct recipe / `FigureTemplate` inputs to `build_template_specs()` keep the
+  historical `"custom"` identity; `build_stiff_specs()` keeps restamping its
+  documented `"stiff"` identity.
 
 ### Changed
 
@@ -97,6 +103,18 @@ than the next MAJOR** (>= 1.0.0).
   validator; `iterators` / `facet` remain rejected from declared capabilities.
   `describe_template("stiff")` reports `recipe="template"` and
   `complete=true`.
+- **Capability, identity, and compatibility closeout** (Phase 23 WP7):
+  `iterators` / `facet` rejection is entirely capability-driven for seeded
+  keys (`piper` / `stiff` stay `false`; `triaxis` and other layer templates stay
+  `true`), and the renderer's facet-with-children error now names the template
+  as a capability error. `describe_templates()` remains schema version 3 with
+  every seeded key reporting `recipe="template"` and `complete=true`.
+  **Dashboard `template_hash` migration:** because `template_name` is part of
+  the structural definition, seeded-key snapshots emit new `figure_id` and
+  `template_hash` values; the dashboard wire/patch schema is unchanged and
+  data-only patches still keep the hash. `SpecRecipe` remains importable and
+  functional with its call-time `DeprecationWarning` and documented removal no
+  earlier than 1.0.0.
 
 ### Removed
 

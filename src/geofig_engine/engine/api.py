@@ -57,6 +57,7 @@ from geofig_engine.engine.template_description import (
     description_from_builder,
     json_safe,
     normalize_template_description,
+    validate_data_contract,
     validate_template_description,
 )
 from geofig_engine.templates.anp_agp import anp_agp_builder
@@ -672,6 +673,8 @@ def build_template_specs(
 
     Returns:
         ``list[FigureSpec]`` — one validated spec per iterator combination.
+        A registry-key build stamps the key on each top-level spec and its
+        children; a direct recipe keeps ``"custom"``.
 
     Raises:
         KeyError: Unknown template key (message lists the available keys).
@@ -692,8 +695,10 @@ def build_template_specs(
     scoped_mapping: dict[str, dict[str, Any]] = {}
     declared: TemplateDescription | None = None
     template_key: str | None = None
+    stamp_name: str | None = None
     if isinstance(template, str):
         template_key = template
+        stamp_name = template
         builder = get_template(template)
         declared = _declared_description(template, builder)
         global_mapping, scoped_mapping = _resolve_mapping(mapping, declared)
@@ -725,6 +730,13 @@ def build_template_specs(
             f"'{template_key or recipe.name}' (declared capability)"
         )
 
+    # 3b. Enforce declared data requirements (e.g. stiff's one-row contract)
+    # through the shared metadata validator before any builder-specific work.
+    if declared is not None:
+        validate_data_contract(
+            provider.expand(None)[0][0], declared, key=template_key
+        )
+
     # 4. Merge user overrides with recipe defaults. Native builders already
     #    bound the mapping into their stats/layers, so skip the generic pass.
     merged_settings = {**recipe.default_settings, **(settings or {})}
@@ -749,7 +761,7 @@ def build_template_specs(
         iterators=tuple(iterators) if iterators else None,
         facet=facet,
     )
-    return build_recipe_specs(recipe, context)
+    return build_recipe_specs(recipe, context, template_name=stamp_name)
 
 
 def render_template(

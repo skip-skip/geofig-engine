@@ -129,7 +129,12 @@ def _make_id(prefix: str, parts: Iterable[Any]) -> str:
 
 
 def _template_hash(definition: dict[str, Any]) -> str:
-    """Hash the structural definition, stripping instance/data identity."""
+    """Hash the structural definition, stripping instance/data identity.
+
+    ``definition.template_name`` is structural, so stamping seeded specs with
+    their registry key (instead of ``"custom"``) changes their hashes (Phase 23
+    WP7); the wire format itself is unchanged.
+    """
     structural = _strip_identity(definition)
     digest = hashlib.sha256(_canonical(structural).encode("utf-8")).hexdigest()
     return digest[:16]

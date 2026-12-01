@@ -7,9 +7,9 @@ orchestrator. Phase 19 adds `build_template_specs(...)`, the shared spec-only
 step that `render_template` calls before rendering. The engine consumes
 **only** [`DataProvider`](provider.md) objects - raw frames are wrapped for you
 - resolves registry keys to a unified `TemplateRecipe` (the deprecated
-`SpecRecipe` wrapper adapts into it), builds validated
-[`FigureSpec`](core.md#layers--specs) objects, and dispatches them to a
-renderer.
+`SpecRecipe` wrapper adapts into it but no seeded key returns one), builds
+validated [`FigureSpec`](core.md#layers--specs) objects whose `template_name`
+is the registry key, and dispatches them to a renderer.
 
 The legacy `Dataset`-based surface is deprecated (see
 [Legacy entry & deprecations](#legacy-entry--deprecations)).
@@ -171,8 +171,9 @@ Every seeded builder is called as `builder(mapping=None, settings=None,
 **kwargs)`. `render_template` supplies the user `mapping` and `settings`;
 callers of `get_template(key)` may also pass factory kwargs directly. Flat
 template-specific settings are read from `settings` (renderer keys such as
-`figsize`, `title`, and `grid` live there too). The `piper` / `stiff` spec
-builders consume only `mapping` / `settings`.
+`figsize`, `title`, and `grid` live there too). The `piper` / `stiff` composite
+builders consume only `mapping` / `settings`; both now build through declarative
+recipe plans.
 
 The seeded `triaxis` key is the generic layer-recipe path for three-slot
 figures: it binds `x` / `y` / `z` mapping slots (with `a` / `b` / `c` proxies)
@@ -253,12 +254,13 @@ qualified key and the canonical key, or two bindings for the same field, raises
 `ValueError`. Proxies and qualified keys come only from declared metadata; a
 `CoordPolar` coord never implies one.
 
-Seeded builders return `source="declared"` and `complete=True` without calling
-the builder, reading data, or rendering. Third-party builders without metadata
-are described by best-effort recipe introspection with `source="inferred"`;
-`SpecRecipe` and `mapping_consumed=True` builders are marked
-`complete=False` because their layer channels can be stat outputs rather than
-user-facing fields. Builders can declare the same metadata with the
+Seeded builders return `source="declared"`, `recipe="template"`, and
+`complete=True` without calling the builder, reading data, or rendering.
+Third-party builders without metadata are described by best-effort recipe
+introspection with `source="inferred"`; `SpecRecipe` and
+`mapping_consumed=True` builders are marked `complete=False` because their
+layer channels can be stat outputs rather than user-facing fields. No seeded
+key returns a live `SpecRecipe`. Builders can declare the same metadata with the
 `geofig_engine.template_metadata` decorator or with
 `register_template(name, builder, description={...})`; overriding a key without
 a new description clears stale metadata.
@@ -285,9 +287,10 @@ happens lazily at spec-build time. `mapping_consumed=True` means the builder
 already bound the user mapping into its layers/stats, so the generic override
 pass is skipped.
 
-The optional plan hooks are unused by the seeded templates but let a builder
-declare derived columns, nested linked axes, and data-derived structural
-settings without a second recipe type:
+The optional plan hooks let a builder declare derived columns, nested linked
+axes, and data-derived structural settings without a second recipe type;
+`piper` uses `derived` + `children` and `stiff` uses `derived` +
+`settings_from_data`:
 
 - `derived` - `DerivedStep(name, stat, columns)` runs a serializable stat and
   publishes the named output columns before layer resolution.
@@ -350,16 +353,14 @@ class SpecRecipe:
     ]
 ```
 
-Kept for the composite linked-axes builders (`piper` / `stiff`) that later WPs
-migrate. Constructing it emits a call-time `DeprecationWarning`; removal is no
-earlier than geofig-engine **1.0.0**. `recipe_from` normalizes it to a
+Kept only as a downstream compatibility wrapper; no seeded key returns one.
+Constructing it emits a call-time `DeprecationWarning`; removal is no earlier
+than geofig-engine **1.0.0**. `recipe_from` normalizes it to a
 `TemplateRecipe` carrying a private `SpecPlan`, and the unified build path
 invokes `build_specs(frame, mapping, settings, coord)` once with the coerced
-provider frame. It is not a second public build path. The `stiff` builder
-requires a one-row frame with columns `ca`, `mg`, `na_k`, `cl`, `hco3`, `so4`;
-the `piper` builder requires the six standard ion columns (or the columns named
-by `left_tri` / `right_tri`). See
-[templates - Spec builders](templates.md#spec-builders).
+provider frame. It is not a second public build path. Direct recipe inputs keep
+the historical `"custom"` spec identity; only registry-key builds are stamped
+with their key. See [templates - Spec builders](templates.md#spec-builders).
 
 ### `recipe_from(template_or_recipe)`
 
@@ -392,11 +393,14 @@ Anything else raises `TypeError`.
 | `npr_nnp` | `npr_nnp_builder` | `TemplateRecipe` | `npr_crit`, `nnp_crit`; `scales` is accepted as a direct builder kwarg. |
 | `anp_agp` | `anp_agp_builder` | `TemplateRecipe` | No template-specific flat keys; `scales` is accepted as a direct builder kwarg. |
 | `nagph_nag` | `nagph_nag_builder` | `TemplateRecipe` | No template-specific flat keys; `scales` is accepted as a direct builder kwarg. |
-| `piper` | `piper_builder` | `SpecRecipe` (deprecated wrapper; migrates in WP5) | `left_tri`, `right_tri`, `title`, `labels`, `axis_label_policy`, `fontsize`, `point_size`; standard ion frame. |
-| `stiff` | `stiff_builder` | `SpecRecipe` (deprecated wrapper; migrates in WP6) | `title`, `figsize`, `fontsize`; one-row ion frame (`ca`/`mg`/`na_k`/`cl`/`hco3`/`so4`). |
+| `triaxis` | `triaxis_builder` | `TemplateRecipe` | Generic three-slot triaxis layer (`x` / `y` / `z`, proxies `a` / `b` / `c`), `grid_step` / `tick_step`; canonical channel conventions. |
+| `piper` | `piper_builder` | `TemplateRecipe` | `left_tri`, `right_tri`, `title`, `labels`, `axis_label_policy`, `fontsize`, `point_size`; standard ion frame. |
+| `stiff` | `stiff_builder` | `TemplateRecipe` | `title`, `figsize`, `fontsize`; one-row ion frame (`ca`/`mg`/`na_k`/`cl`/`hco3`/`so4`). |
 
-All ten legacy keys are seeded directly to native builders; `legacy_adapter`
+All seeded keys are registered directly to native builders; `legacy_adapter`
 is retained as a deprecated compatibility shim and is not used by the registry.
+Registry-key builds stamp `FigureSpec.template_name` with the key (including
+children); direct recipe objects keep `"custom"`.
 
 ---
 
@@ -426,17 +430,19 @@ class FigureGenerator:
 | Method | Signature | Description |
 | --- | --- | --- |
 | `build_specs` | `build_specs(self) -> list[FigureSpec]` | Expands the provider iterators (`provider.expand`) and builds one validated `FigureSpec` per iterator combination. Resolution order: expand → resolve channel selectors (`provider.resolve`) + scales → package into validated specs. Facets are stamped on each spec and applied panel-wise by the renderer (one multi-panel figure per spec). Missing required channels raise the informative spec-build error here. |
-| `build_recipe_specs` | `build_recipe_specs(self, recipe, context: BuildContext \| None = None) -> list[FigureSpec]` | Executes one unified recipe plan: derived steps, `settings_from_data`, layer plans, and child plans. A recipe carrying a private `SpecPlan` delegates to its adapted builder. |
+| `build_recipe_specs` | `build_recipe_specs(self, recipe, context: BuildContext \| None = None, *, template_name: str \| None = None) -> list[FigureSpec]` | Executes one unified recipe plan: derived steps, `settings_from_data`, layer plans, and child plans. A recipe carrying a private `SpecPlan` delegates to its adapted builder. A supplied registry `template_name` is stamped on the parent and its children. |
 | `render` | `render(self, renderer=None, renderer_name="matplotlib") -> list[Any]` | Builds the specs and hands them to a renderer (default `MatplotlibRenderer`); returns backend figures. `renderer_name` must be `"matplotlib"` unless an explicit `renderer` is passed. |
 
-The module-level `build_recipe_specs(recipe, context)` helper composes a
-`FigureGenerator` from the context and delegates to `build_recipe_specs` once.
-`render_template` and `build_template_specs` both use this **single** path:
-`_wrap_data(data)` → `recipe_from(...)` → one `BuildContext` →
-`build_recipe_specs(...)` → `MatplotlibRenderer().render_all(specs)` (plus a
-legend figure and optional PNG persistence). Composite recipes adapted from the
-deprecated `SpecRecipe` share the same path rather than substituting a second
-build entry.
+The module-level `build_recipe_specs(recipe, context, *, template_name=None)`
+helper composes a `FigureGenerator` from the context and delegates to
+`build_recipe_specs` once. `render_template` and `build_template_specs` both use
+this **single** path: `_wrap_data(data)` → `recipe_from(...)` → one `BuildContext`
+→ `build_recipe_specs(...)` → `MatplotlibRenderer().render_all(specs)` (plus a
+legend figure and optional PNG persistence). `build_template_specs` passes the
+registry key as `template_name` for string builds, so the top-level spec and its
+children carry that identity; direct recipes keep `"custom"`. Composite recipes
+adapted from the deprecated `SpecRecipe` share the same path rather than
+substituting a second build entry.
 
 ---
 

@@ -71,6 +71,7 @@ def test_build_specs_from_template():
     specs = engine.build_specs_from_template(dataset=dataset, template=template)
     assert len(specs) == 1
     spec = specs[0]
+    assert spec.template_name == "bivariate"
     assert spec.settings["figsize"] == (10, 6)
 
 

@@ -150,6 +150,7 @@ class TestSeededKeySnapshots:
         for figure, spec in zip(payload["figures"], specs):
             assert isinstance(figure["figure_id"], str)
             assert isinstance(figure["template_hash"], str)
+            assert figure["definition"]["template_name"] == key
             assert figure["definition"]["template_name"] == spec.template_name
             assert len(figure["definition"]["layers"]) == len(spec.layers)
             assert len(figure["children"]) == len(spec.children)
@@ -208,6 +209,18 @@ class TestStableIdentities:
     @staticmethod
     def _revision_for(specs):
         return specs_to_dashboard_dict(specs, legend=False)["revision"]
+
+    def test_registry_identity_changes_template_hash(self):
+        by_key = build_template_specs(
+            make_df(), "bivariate", mapping={"x": "x", "y": "y"}
+        )
+        by_recipe = build_template_specs(
+            make_df(), bivariate(mapping={"x": "x", "y": "y"})
+        )
+
+        assert by_key[0].template_name == "bivariate"
+        assert by_recipe[0].template_name == "custom"
+        assert self._hash_for(by_key) != self._hash_for(by_recipe)
 
     def test_data_only_change_keeps_hash_but_changes_revision(self):
         template = bivariate(mapping={"x": "x", "y": "y"})

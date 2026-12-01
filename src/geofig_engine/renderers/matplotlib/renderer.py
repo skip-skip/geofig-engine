@@ -1111,7 +1111,10 @@ class MatplotlibRenderer(BaseRenderer):
 
     def _render_children(self, spec: FigureSpec):
         if not isinstance(spec.facet, FacetNull):
-            raise NotImplementedError("Children axes do not support facets yet")
+            raise NotImplementedError(
+                f"Renderer capability: template '{spec.template_name}' does not "
+                "support facets with child axes"
+            )
 
         figsize = spec.settings.get("figsize", (10, 6))
         fig, ax = plt.subplots(figsize=figsize)

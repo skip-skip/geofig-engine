@@ -612,6 +612,7 @@ class TestBuildTemplateSpecs:
 
         assert len(specs) == 1
         assert isinstance(specs[0], FigureSpec)
+        assert specs[0].template_name == "bivariate"
 
     def test_direct_recipe_template_builds_specs(self):
         frame = make_dataset().dataframe
@@ -626,6 +627,7 @@ class TestBuildTemplateSpecs:
         )
 
         assert len(specs) == 1
+        assert specs[0].template_name == "custom"
         assert specs[0].settings["title"] == "from recipe"
         assert specs[0].settings["figsize"] == (8, 4)
 
@@ -744,14 +746,22 @@ class TestBuildTemplateSpecs:
         assert "SpecRecipe" not in source
         assert "isinstance(recipe" not in source
 
+    def test_layer_templates_keep_capabilities_enabled(self):
+        from geofig_engine import describe_template
+
+        for key in ("bivariate", "triaxis"):
+            capabilities = describe_template(key)["template"]["capabilities"]
+            assert capabilities == {"iterators": True, "facet": True}
+
     def test_one_context_per_build(self, monkeypatch):
         frame = make_dataset().dataframe
         captured = {}
         real = engine_api.build_recipe_specs
 
-        def spy(recipe, context):
+        def spy(recipe, context, *, template_name=None):
             captured.setdefault("contexts", []).append(context)
-            return real(recipe, context)
+            captured.setdefault("template_names", []).append(template_name)
+            return real(recipe, context, template_name=template_name)
 
         monkeypatch.setattr(engine_api, "build_recipe_specs", spy)
 
@@ -762,6 +772,7 @@ class TestBuildTemplateSpecs:
             settings={"title": "ctx"},
         )
 
+        assert captured["template_names"] == ["bivariate"]
         assert len(captured["contexts"]) == 1
         context = captured["contexts"][0]
         assert isinstance(context, BuildContext)

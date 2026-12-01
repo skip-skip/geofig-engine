@@ -93,8 +93,12 @@ def resolve_layer_sources(
 
             resolved = resolve(source)
 
-            # 3. Extract data and apply scales
-            if isinstance(resolved, list):
+            # 3. Extract data and apply scales. A list of column names is a
+            #    selector; any other list is a literal constant (e.g. the
+            #    divider endpoints in a declarative layer).
+            if isinstance(resolved, list) and all(
+                isinstance(item, str) for item in resolved
+            ):
                 # Column reference(s) — extract from stat-transformed data
                 if all(col in stat_data.columns for col in resolved):
                     if len(resolved) == 1:
@@ -353,12 +357,19 @@ class FigureEngine:
         return resolve_settings(settings, context)
 
 
-def build_recipe_specs(recipe: Any, context: BuildContext) -> list[FigureSpec]:
+def build_recipe_specs(
+    recipe: Any,
+    context: BuildContext,
+    *,
+    template_name: str | None = None,
+) -> list[FigureSpec]:
     """Run one unified recipe plan against one build context.
 
     This is the single entry point behind ``build_template_specs``: it
     composes a :class:`FigureGenerator` from the context and delegates to
-    :meth:`FigureGenerator.build_recipe_specs` exactly once.
+    :meth:`FigureGenerator.build_recipe_specs` exactly once. ``template_name``
+    is the registry key for a seeded build; direct recipes leave it ``None``
+    and keep the historical ``"custom"`` identity.
     """
     generator = FigureGenerator(
         provider=context.provider,
@@ -368,7 +379,7 @@ def build_recipe_specs(recipe: Any, context: BuildContext) -> list[FigureSpec]:
         settings=dict(context.settings),
         iterators=list(context.iterators) if context.iterators else None,
     )
-    return generator.build_recipe_specs(recipe, context)
+    return generator.build_recipe_specs(recipe, context, template_name=template_name)
 
 
 class FigureGenerator:
@@ -436,7 +447,9 @@ class FigureGenerator:
                 return self.provider.resolve(source)
             return source  # constant value (non-strict)
 
-        if isinstance(source, list):
+        if isinstance(source, list) and all(
+            isinstance(item, str) for item in source
+        ):
             return self.provider.resolve(source)
 
         # DimensionSelector-like objects (incl. duck-typed selectors) → provider
@@ -494,6 +507,7 @@ class FigureGenerator:
         settings: dict[str, Any],
         transform: LinkTransform | None = None,
         children: Sequence[FigureSpec] = (),
+        template_name: str = "custom",
     ) -> FigureSpec:
         """Resolve one expanded frame into a validated ``FigureSpec``."""
         context = {**iter_ctx}
@@ -517,7 +531,7 @@ class FigureGenerator:
             mappings=summarize_mappings(effective_layers, layer_specs),
             settings=resolved_settings,
             context=context,
-            template_name="custom",
+            template_name=template_name,
             iterator_key=tuple(sorted(context)),
             layers=layer_specs,
             coord=coord,
@@ -530,13 +544,17 @@ class FigureGenerator:
         self,
         recipe: Any,
         context: BuildContext | None = None,
+        *,
+        template_name: str | None = None,
     ) -> list[FigureSpec]:
         """Execute the unified plan for ``recipe`` against ``context``.
 
         Derived steps run first and publish their output columns; the
         ``settings_from_data`` hook then merges structural settings; layer
         plans produce the parent spec; child plans are resolved against the
-        same frame and attached as nested ``FigureSpec`` children.
+        same frame and attached as nested ``FigureSpec`` children. A registry
+        ``template_name`` is stamped on the parent and its children; direct
+        recipes keep ``"custom"``.
         """
         if context is None:
             iterators = tuple(self.iterators) if self.iterators else None
@@ -547,9 +565,21 @@ class FigureGenerator:
                 facet=self.facet,
                 iterators=iterators,
             )
+        identity = template_name or "custom"
         plan = getattr(recipe, "_plan", None)
         if plan is not None:
-            return list(plan.build(context))
+            planned = list(plan.build(context))
+            return [
+                replace(
+                    spec,
+                    template_name=identity,
+                    children=tuple(
+                        replace(child, template_name=identity)
+                        for child in spec.children
+                    ),
+                )
+                for spec in planned
+            ]
         iterators = list(context.iterators) if context.iterators else None
         specs: list[FigureSpec] = []
         for frame, iter_ctx in context.provider.expand(iterators or []):
@@ -562,9 +592,16 @@ class FigureGenerator:
                     column for column in step.columns if column in derived.columns
                 ]
                 if published:
-                    working = working.copy()
-                    for column in published:
-                        working[column] = derived[column]
+                    if len(derived) == len(working) and derived.index.equals(
+                        working.index
+                    ):
+                        working = working.copy()
+                        for column in published:
+                            working[column] = derived[column]
+                    else:
+                        # Row-expanding stats (e.g. Stiff vertices) replace the
+                        # working frame with the columns they publish.
+                        working = derived.loc[:, published].copy()
 
             settings = dict(context.settings)
             hook = getattr(recipe, "settings_from_data", None)
@@ -579,6 +616,7 @@ class FigureGenerator:
                 coord=context.coord or self.coord,
                 facet=context.facet or self.facet,
                 settings=settings,
+                template_name=identity,
             )
             children: list[FigureSpec] = []
             for child in getattr(recipe, "children", ()) or ():
@@ -591,6 +629,7 @@ class FigureGenerator:
                         facet=parent.facet,
                         settings=dict(child.settings),
                         transform=child.transform,
+                        template_name=identity,
                     )
                 )
             if children:

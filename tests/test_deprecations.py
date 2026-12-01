@@ -21,6 +21,7 @@ import pytest
 
 import geofig_engine
 import geofig_engine.deprecated as _deprecated
+from geofig_engine.core.spec import FigureSpec
 from geofig_engine.templates import bivariate
 
 
@@ -194,6 +195,36 @@ class TestSpecRecipeDeprecation:
         assert isinstance(recipe, Recipe)
         assert recipe.name == "legacy"
         assert recipe.default_settings == {"title": "legacy"}
+
+    def test_wrapper_remains_functional_through_unified_path(self):
+        from geofig_engine.engine.api import SpecRecipe, build_template_specs
+
+        called = {}
+
+        def build(frame, mapping, settings, coord):
+            called["frame"] = frame
+            return [
+                FigureSpec(
+                    data=frame,
+                    mappings={},
+                    settings=dict(settings or {}),
+                    context={},
+                    template_name="legacy",
+                )
+            ]
+
+        with pytest.warns(DeprecationWarning, match="geofig-engine 1.0.0"):
+            wrapper = SpecRecipe(
+                name="legacy",
+                default_settings={"title": "legacy"},
+                build_specs=build,
+            )
+
+        specs = build_template_specs(make_df(), wrapper)
+
+        assert called["frame"] is not None
+        assert specs[0].settings["title"] == "legacy"
+        assert specs[0].template_name == "custom"
 
 
 class TestGeofigCliSmoke:

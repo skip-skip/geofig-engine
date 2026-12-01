@@ -274,6 +274,7 @@ class TestDeclaredContracts:
             payload = describe_template(key)
             descriptor = payload["template"]
             assert descriptor["source"] == "declared"
+            assert descriptor["recipe"] == "template"
             assert descriptor["complete"] is True
             json.dumps(payload, allow_nan=False)
 
@@ -281,6 +282,22 @@ class TestDeclaredContracts:
         catalog = describe_templates()
         assert [item["key"] for item in catalog["templates"]] == sorted(TEMPLATES)
         json.dumps(catalog, allow_nan=False)
+
+    def test_phase23_catalog_snapshot(self):
+        catalog = describe_templates()
+
+        assert catalog["schema_version"] == 3
+        json.dumps(catalog, allow_nan=False)
+        for key in TEMPLATES:
+            descriptor = describe_template(key)["template"]
+            assert descriptor["recipe"] == "template"
+            assert descriptor["complete"] is True
+            assert descriptor["capabilities"] == (
+                {"iterators": False, "facet": False}
+                if key in {"piper", "stiff"}
+                else {"iterators": True, "facet": True}
+            )
+            json.dumps(describe_template(key), allow_nan=False)
 
     def test_bivariate_declares_required_xy_with_defaults(self):
         fields = _fields("bivariate")

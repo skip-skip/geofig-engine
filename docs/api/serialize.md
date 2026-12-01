@@ -144,6 +144,11 @@ data values.
 - `template_hash` hashes the structural definition with instance/data identity
   fields stripped, so a data-only edit keeps the same hash while a coord,
   layer, or settings change produces a new one.
+- **Definition migration (Phase 23 WP7):** seeded registry builds now stamp
+  `definition.template_name` with the registry key instead of `"custom"` (and
+  their children inherit it). Because template name is structural, those
+  `template_hash` and `figure_id` values change; the dashboard wire schema and
+  patch protocol are unchanged. Direct recipe builds still use `"custom"`.
 - `revision` is derived from the full figure payloads; patches carry both the
   new `revision` and the `base_revision` they were built against.
 

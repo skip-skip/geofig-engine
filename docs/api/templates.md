@@ -315,11 +315,14 @@ through a `CoordCartesian` child), while `stiff` uses one `DerivedStep` with
 `StatStiffVertices` plus ordinary polygon and divider layers. Both keys run
 through the same unified `build_recipe_specs` path; the resulting
 [`FigureSpec`](core.md#layers--specs) objects then follow the normal
-renderer/legend/savedir path. These keys declare `capabilities.iterators =
+renderer/legend/savedir path. When built through a registry key, the parent
+spec and its children all carry `template_name` equal to that key; a direct
+recipe object keeps `"custom"`. These keys declare `capabilities.iterators =
 False` and `capabilities.facet = False`, so the unified build path rejects
 `iterators` / `facet` with a `ValueError` from declared metadata (no
-recipe-type wording). The scalar/spec-builder functions at the end of this
-section remain direct compatibility entry points.
+recipe-type wording), and the renderer reports facet-with-children as a
+template-named capability error. The scalar/spec-builder functions at the end
+of this section remain direct compatibility entry points.
 
 ### `piper_builder(mapping=None, settings=None, **_) -> TemplateRecipe`
 
