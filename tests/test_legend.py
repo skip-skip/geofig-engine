@@ -78,14 +78,18 @@ class TestLegendEntry:
         assert entry.color == "#888888"
         assert entry.linestyle == "-"
         assert entry.alpha == 1.0
+        assert entry.width is None
 
     def test_custom_values(self):
-        entry = LegendEntry(label="B", marker="s", color="red", linestyle="--", alpha=0.5)
+        entry = LegendEntry(
+            label="B", marker="s", color="red", linestyle="--", alpha=0.5, width=3.0
+        )
         assert entry.label == "B"
         assert entry.marker == "s"
         assert entry.color == "red"
         assert entry.linestyle == "--"
         assert entry.alpha == 0.5
+        assert entry.width == 3.0
 
 
 class TestLegendGroup:
@@ -714,14 +718,18 @@ class TestResolveLegendChannels:
             "marker",
         )
 
-    @pytest.mark.parametrize(
-        "name", ["alpha", "width", "size", "x", "y", "shape", "bogus"]
-    )
+    @pytest.mark.parametrize("name", ["size", "x", "y", "shape", "bogus"])
     def test_ungroupable_names_raise(self, name):
         with pytest.raises(ValueError, match="color"):
             resolve_legend_channels(name)
         with pytest.raises(ValueError, match="color"):
             resolve_legend_channels(["color", name])
+
+    @pytest.mark.parametrize("name", ["alpha", "width"])
+    def test_continuous_channels_are_selectable(self, name):
+        assert resolve_legend_channels(name) == (name,)
+        assert resolve_legend_channels(["color", name]) == ("color", name)
+        assert resolve_legend_channels((name, name, "style")) == (name, "style")
 
     @pytest.mark.parametrize("value", [3.5, {"color"}, {"color": True}])
     def test_unsupported_types_raise(self, value):
@@ -779,7 +787,7 @@ class TestSelectedLegendChannels:
         ]
 
     def test_invalid_settings_selection_raises(self):
-        spec = _three_channel_spec({"legend": "alpha"})
+        spec = _three_channel_spec({"legend": "size"})
         with pytest.raises(ValueError, match="color"):
             LegendAccumulator().add_from_spec(spec)
         with pytest.raises(ValueError, match="color"):
@@ -932,11 +940,12 @@ class TestAlphaLegend:
         assert [e.label for e in entries] == ["u", "v"]
         assert [e.alpha for e in entries] == [0.5, 0.7]
 
-    def test_alpha_never_forms_a_group(self):
+    def test_alpha_never_forms_a_group_by_default(self):
         spec = _three_channel_spec()
         accumulator = LegendAccumulator()
         accumulator.add_from_spec(spec)
         assert "conf" not in {g.column for g in accumulator.groups}
+        assert "alpha: conf" not in {g.column for g in accumulator.groups}
 
     def test_handle_is_drawn_with_entry_alpha(self):
         spec = _three_channel_spec({"legend": ["color"]})
@@ -1046,3 +1055,141 @@ class TestGeomDeclarationRule:
         accumulator = LegendAccumulator()
         accumulator.add_from_spec(spec)
         assert [g.column for g in accumulator.groups] == ["site", "type", "kind"]
+
+
+class TestContinuousLegendChannels:
+    def _spec(
+        self,
+        *,
+        color=None,
+        alpha=None,
+        width=None,
+        alpha_series=None,
+        width_series=None,
+        settings=None,
+    ):
+        data = pd.DataFrame({
+            "x": [1.0, 2.0, 3.0, 4.0],
+            "y": [1.0, 2.0, 3.0, 4.0],
+            "site": ["A", "A", "B", "B"],
+            "conf": [0.2, 0.4, 0.6, 0.8],
+            "w": [1.0, 1.0, 2.0, 3.0],
+        })
+        mapping = {"x": data["x"], "y": data["y"]}
+        if color is not None:
+            mapping["color"] = data["site"] if color == "column" else color
+        if alpha_series is not None:
+            mapping["alpha"] = alpha_series
+        elif alpha is not None:
+            mapping["alpha"] = data["conf"] if alpha == "column" else alpha
+        if width_series is not None:
+            mapping["width"] = width_series
+        elif width is not None:
+            mapping["width"] = data["w"] if width == "column" else width
+        return FigureSpec(
+            data=data,
+            mappings={},
+            settings=dict(settings or {}),
+            context={},
+            template_name="custom",
+            layers=[LayerSpec(geom=GeomLine(), stat=StatIdentity(), visual_mapping=mapping)],
+        )
+
+    def test_alpha_only_default_emits_scale_block(self):
+        spec = self._spec(alpha="column")
+        groups = extract_legend([spec])
+        assert [g.column for g in groups] == ["alpha: conf"]
+        assert [e.label for e in groups[0].entries] == ["0.2", "0.6", "0.8"]
+        assert [e.alpha for e in groups[0].entries] == [0.2, 0.6, 0.8]
+
+    def test_width_only_default_emits_scale_block(self):
+        spec = self._spec(width="column")
+        groups = extract_legend([spec])
+        assert [g.column for g in groups] == ["width: w"]
+        assert [e.label for e in groups[0].entries] == ["1", "2", "3"]
+        assert [e.width for e in groups[0].entries] == [1.0, 2.0, 3.0]
+
+    def test_constant_alpha_default_does_not_emit_block(self):
+        spec = self._spec(alpha=0.5)
+        assert extract_legend([spec]) == []
+
+    def test_constant_width_default_does_not_emit_block(self):
+        spec = self._spec(width=2.0)
+        assert extract_legend([spec]) == []
+
+    @pytest.mark.parametrize("channel", ["alpha", "width"])
+    def test_constant_column_default_does_not_emit_block(self, channel):
+        series = pd.Series([0.3, 0.3, 0.3, 0.3], name="fixed")
+        spec = self._spec(**{f"{channel}_series": series})
+        assert extract_legend([spec]) == []
+
+    def test_co_bound_continuous_decorates_without_default_block(self):
+        spec = self._spec(color="column", alpha="column", width="column")
+        groups = extract_legend([spec])
+        assert [g.column for g in groups] == ["site"]
+        entries = groups[0].entries
+        assert [e.alpha for e in entries] == [0.2, 0.6]
+        assert [e.width for e in entries] == [1.0, 2.0]
+
+    def test_categorical_width_decoration_sets_handle_width(self):
+        spec = self._spec(color="column", width="column")
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        fig = render_legend_figure(accumulator)
+        handles = fig.axes[0].get_legend().legend_handles
+        assert [h.get_linewidth() for h in handles[1:]] == [1.0, 2.0]
+
+    def test_explicit_selection_emits_block_alongside_categorical(self):
+        spec = self._spec(color="column", alpha="column")
+        groups = extract_legend([spec], channels=["color", "alpha"])
+        assert [g.column for g in groups] == ["site", "alpha: conf"]
+
+    def test_explicit_settings_selection_emits_block(self):
+        spec = self._spec(
+            color="column",
+            width="column",
+            settings={"legend": ["color", "width"]},
+        )
+        groups = extract_legend([spec])
+        assert [g.column for g in groups] == ["site", "width: w"]
+
+    def test_width_handle_uses_entry_width(self):
+        spec = self._spec(width="column", settings={"legend": "width"})
+        accumulator = LegendAccumulator()
+        accumulator.add_from_spec(spec)
+        fig = render_legend_figure(accumulator)
+        handles = fig.axes[0].get_legend().legend_handles
+        assert [h.get_linewidth() for h in handles[1:]] == [1.0, 2.0, 3.0]
+
+    def test_shape_channel_forms_marker_group_for_site_point(self):
+        from geofig_engine.core.geom import GeomSitePoint
+
+        data = pd.DataFrame({
+            "x": [1.0, 2.0, 3.0],
+            "y": [1.0, 2.0, 3.0],
+            "kind": ["well", "spring", "well"],
+        })
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomSitePoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "shape": data["kind"],
+                    },
+                ),
+            ],
+        )
+        groups = extract_legend([spec])
+        assert [g.column for g in groups] == ["kind"]
+        assert [e.marker for e in groups[0].entries] == [
+            MARKER_STYLES[0],
+            MARKER_STYLES[1],
+        ]

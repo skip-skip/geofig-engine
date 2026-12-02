@@ -78,17 +78,20 @@ class LegendAccumulator:
         )
 
     def add_from_spec(self, spec: FigureSpec) -> None:
-        selection = (
-            self._channels
-            if self._channels is not None
-            else resolve_legend_channels(spec.settings.get("legend"))
-        )
+        if self._channels is not None:
+            selection = self._channels
+            explicit = True
+        else:
+            config = spec.settings.get("legend")
+            selection = resolve_legend_channels(config)
+            explicit = config is not None
         for current in iter_specs_with_children([spec]):
             merge_legend_groups(
                 self._groups,
                 extract_legend_groups(
                     current,
                     channels=selection,
+                    explicit=explicit,
                     resolve_color=resolve_color_series,
                 ),
             )
@@ -102,6 +105,7 @@ class LegendAccumulator:
 
 
 def _make_handle(entry: LegendEntry) -> Line2D:
+    linewidth = 2.0 if entry.width is None else float(entry.width)
     if entry.linestyle and entry.linestyle not in ("none", ""):
         return Line2D(
             [0], [0],
@@ -109,7 +113,7 @@ def _make_handle(entry: LegendEntry) -> Line2D:
             linestyle=entry.linestyle,
             marker=entry.marker or "",
             markersize=6,
-            linewidth=2,
+            linewidth=linewidth,
             alpha=entry.alpha,
         )
     return Line2D(

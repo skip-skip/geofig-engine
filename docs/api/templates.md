@@ -84,6 +84,13 @@ figures = render_template(
 the template's defaults (per-layer mapping override: only channels already
 bound to a string source are remapped).
 
+Registry templates that publish a mapping description reject keys no declared
+field or proxy resolves to, naming the template and listing the accepted
+canonical, qualified, and proxy keys. This surfaces a stray channel such as
+`bivariate` + `style` instead of silently dropping it. `FigureTemplate` and
+custom `Layer` mappings keep their permissive pass-through, and shared mappings
+such as `boxplot_with_points` still bind across all their layers.
+
 ---
 
 ## Native builders

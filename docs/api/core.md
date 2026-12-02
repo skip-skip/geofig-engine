@@ -806,19 +806,24 @@ Requires invertible (non-degenerate) ranges; `fwd` maps primary → secondary,
 `geofig_engine.core.legend` and `geofig_engine.core.channels` are renderer-free
 (`matplotlib` and `geofig_engine.renderers` are never imported). The Matplotlib
 accumulator and the dashboard serializer both delegate to them, so legend
-groups, glyphs, and linestyles cannot drift.
+groups, glyphs, linestyles, widths, and continuous blocks cannot drift.
 
-### `LEGEND_CHANNELS`
+### `LEGEND_CHANNELS` / `CONTINUOUS_CHANNELS` / `SELECTABLE_LEGEND_CHANNELS`
 
-`("color", "marker", "style")` — the channels that can produce a legend group.
+`LEGEND_CHANNELS = ("color", "marker", "style")` - the channels that can
+produce a categorical legend group. `CONTINUOUS_CHANNELS = ("alpha", "width")`
+- the channels that decorate entries and can produce continuous scale blocks
+but never form categorical groups. `SELECTABLE_LEGEND_CHANNELS` is their
+ordered concatenation.
 
 ### `resolve_legend_channels(config)`
 
 Resolves a selection declaration into an ordered tuple of channels:
-`None` / `True` → every groupable channel; `False` / `[]` → `()`;
+`None` / `True` → every categorical channel; `False` / `[]` → `()`;
 `"color"` → `("color",)`; `["marker", "color"]` → that order (duplicates
-dropped). `"alpha"`, `"width"`, `"size"`, positional names, unknown names, and
-unsupported types raise `ValueError` naming the accepted forms.
+dropped). `"alpha"` and `"width"` are accepted and deduped like any other
+channel. `"size"`, positional names, `"shape"`, unknown names, and unsupported
+types raise `ValueError` naming the accepted forms.
 
 ### `LegendEntry` / `LegendGroup` (frozen dataclasses)
 
@@ -830,6 +835,7 @@ class LegendEntry:
     color: str = "#888888"
     linestyle: str = "-"
     alpha: float = 1.0
+    width: float | None = None
     subgroup: str | None = None
 
 @dataclass(frozen=True)
@@ -841,14 +847,27 @@ class LegendGroup:
 `LegendGroup` provides `set_order(labels)` and
 `filter_entries(keep_labels=None, drop_labels=None)`.
 
-### `extract_legend_groups(spec, *, channels=None, resolve_color)`
+### `extract_legend_groups(spec, *, channels=None, explicit=None, resolve_color)`
 
 Builds groups for one spec: layer order, then selected channel order, then
 unique source-column values in first-occurrence order. Group keys are the source
 column (one column bound to `color` and `marker` yields one combined group); a
 channel only contributes when the contributing geom declares it
-(`required_channels` / `optional_channels`); `subgroup` passes through and
-`alpha` decorates entries. `channels=None` reads `spec.settings["legend"]`.
+(`required_channels` / `optional_channels`). `shape` acts as `marker` for geoms
+that declare it (`GeomSitePoint`). `subgroup` passes through; `alpha` and
+`width` decorate every entry with that category's first-row value.
+`channels=None` reads `spec.settings["legend"]`; `explicit` marks the selection
+as caller-supplied, so selected continuous channels emit blocks even alongside
+categorical groups (a non-explicit selection only falls back to blocks when no
+categorical group is produced).
+
+A column-bound `alpha` or `width` channel emits a continuous scale block when it
+is explicitly selected, or by default only when the spec produced no categorical
+group. Blocks sample up to three unique finite values (min, middle, max) in
+ascending order and are keyed `"alpha: <column>"` / `"width: <column>"`;
+constant values never emit a fallback block. An explicitly empty selection
+returns `[]`.
+
 `resolve_color` is injected by the consumer (matplotlib palette rules for the
 renderer, CSS / `DEFAULT_PALETTE` rules for the serializer).
 

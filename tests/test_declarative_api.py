@@ -408,6 +408,19 @@ class TestSavedir:
         pngs = sorted(p.name for p in tmp_path.glob("*.png"))
         assert pngs == ["001.png", "legend.png"]
 
+    def test_savedir_alpha_selection_writes_legend(self, tmp_path):
+        figures = render_template(
+            data=make_df().assign(alpha=[0.1, 0.2, 0.3, 0.4]),
+            template=bivariate(
+                mapping={"x": "x", "y": "y", "alpha": "alpha"}
+            ),
+            settings={"legend": "alpha"},
+            savedir=tmp_path,
+        )
+        assert len(figures) == 1
+        pngs = sorted(p.name for p in tmp_path.glob("*.png"))
+        assert pngs == ["001.png", "legend.png"]
+
     @pytest.mark.parametrize("legend", [False, []])
     def test_savedir_skips_legend_on_explicit_opt_out(self, tmp_path, legend):
         figures = render_template(

@@ -73,16 +73,22 @@ def extract_legend(
     governs its children (children only carry builder settings).
     """
     groups: dict[str, LegendGroup] = {}
+    explicit = channels is not None
     for spec in specs:
-        selection = resolve_legend_channels(
-            spec.settings.get("legend") if channels is None else channels
-        )
+        if explicit:
+            selection = resolve_legend_channels(channels)
+            spec_explicit = True
+        else:
+            config = spec.settings.get("legend")
+            selection = resolve_legend_channels(config)
+            spec_explicit = config is not None
         for current in iter_specs_with_children([spec]):
             merge_legend_groups(
                 groups,
                 extract_legend_groups(
                     current,
                     channels=selection,
+                    explicit=spec_explicit,
                     resolve_color=_resolve_color_series,
                 ),
             )

@@ -12,24 +12,35 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator, Sequence
 
+import numpy as np
 import pandas as pd
 
 from geofig_engine.core.channels import (
     resolve_alpha_values,
     resolve_marker_values,
     resolve_style_values,
+    resolve_width_values,
 )
 from geofig_engine.core.spec import FigureSpec
 
 
-#: Channels that can produce a legend group. ``alpha`` decorates entries and
-#: ``width`` is rendering-only, so neither ever forms a group.
+#: Channels that can produce a categorical legend group.
 LEGEND_CHANNELS: tuple[str, ...] = ("color", "marker", "style")
 
+#: Continuous channels decorate entries and can form scale blocks, but never
+#: form categorical groups.
+CONTINUOUS_CHANNELS: tuple[str, ...] = ("alpha", "width")
+
+#: Every channel accepted by a legend selection.
+SELECTABLE_LEGEND_CHANNELS: tuple[str, ...] = (
+    LEGEND_CHANNELS + CONTINUOUS_CHANNELS
+)
+
 _CHANNEL_HINT = (
-    "legend groups can only come from 'color', 'marker', or 'style'; "
-    "continuous channels ('alpha', 'width', 'size') and positional channels "
-    "('x', 'y') never form groups"
+    "legend groups come from 'color', 'marker', or 'style'; 'alpha' and "
+    "'width' decorate entries and form continuous scale blocks. 'size', "
+    "positional channels ('x', 'y'), and 'shape' are not selectable; geoms "
+    "that declare 'shape' group it as 'marker'"
 )
 
 
@@ -40,6 +51,7 @@ class LegendEntry:
     color: str = "#888888"
     linestyle: str = "-"
     alpha: float = 1.0
+    width: float | None = None
     subgroup: str | None = None
 
 
@@ -90,10 +102,11 @@ def resolve_legend_channels(config: Any) -> tuple[str, ...]:
 def _validate_channels(names: Iterable[Any]) -> tuple[str, ...]:
     resolved: list[str] = []
     for name in names:
-        if not isinstance(name, str) or name not in LEGEND_CHANNELS:
+        if not isinstance(name, str) or name not in SELECTABLE_LEGEND_CHANNELS:
             raise ValueError(
-                f"unsupported legend channel {name!r}; accepted channels are "
-                f"{LEGEND_CHANNELS}. {_CHANNEL_HINT}"
+                "unsupported legend channel "
+                f"{name!r}; accepted channels are {SELECTABLE_LEGEND_CHANNELS}. "
+                f"{_CHANNEL_HINT}"
             )
         if name not in resolved:
             resolved.append(name)
@@ -139,45 +152,129 @@ def _geom_channels(geom: Any) -> frozenset[str]:
     return frozenset(required) | frozenset(optional)
 
 
+def _format_scale_value(value: Any) -> str:
+    scalar = float(value)
+    if scalar.is_integer():
+        return str(int(scalar))
+    return f"{scalar:.6g}"
+
+
+def _scale_samples(series: Any, channel: str) -> list[float]:
+    resolved = (
+        resolve_alpha_values(series)
+        if channel == "alpha"
+        else resolve_width_values(series)
+    )
+    if isinstance(series, pd.Series):
+        values = pd.to_numeric(resolved, errors="coerce").dropna().to_numpy(
+            dtype=float
+        )
+    else:
+        if pd.isna(resolved):
+            return []
+        values = np.asarray([float(resolved)], dtype=float)
+
+    values = values[np.isfinite(values)]
+    unique = sorted({float(value) for value in values})
+    if not unique:
+        return []
+    if len(unique) <= 3:
+        return unique
+    middle = unique[len(unique) // 2]
+    return [unique[0], middle, unique[-1]]
+
+
+def _scale_block(column: str, channel: str, series: Any) -> LegendGroup | None:
+    samples = _scale_samples(series, channel)
+    if not samples:
+        return None
+    entries = []
+    for value in samples:
+        kwargs: dict[str, Any] = {
+            "label": _format_scale_value(value),
+            "marker": "o",
+            "color": "#888888",
+            "linestyle": "-",
+        }
+        if channel == "alpha":
+            kwargs["alpha"] = float(value)
+        else:
+            kwargs["width"] = float(value)
+        entries.append(LegendEntry(**kwargs))
+    return LegendGroup(column=f"{channel}: {column}", entries=entries)
+
+
+def _selection_state(
+    spec: FigureSpec,
+    channels: bool | str | Sequence[str] | None,
+    explicit: bool | None,
+) -> tuple[tuple[str, ...], bool]:
+    if channels is None:
+        config = spec.settings.get("legend")
+        return resolve_legend_channels(config), config is not None
+    return resolve_legend_channels(channels), bool(explicit)
+
+
 def extract_legend_groups(
     spec: FigureSpec,
     *,
     channels: bool | str | Sequence[str] | None = None,
+    explicit: bool | None = None,
     resolve_color: Callable[[Any], Any],
 ) -> list[LegendGroup]:
     """Build legend groups from one spec's layers.
 
     ``channels`` is an optional explicit selection; ``None`` reads the spec's
-    ``settings["legend"]`` declaration (default: every groupable channel).
+    ``settings["legend"]`` declaration (default: every categorical channel).
+    ``explicit`` marks the selection as caller-supplied, so selected continuous
+    channels emit blocks even alongside categorical groups; when it is ``False``
+    fallback blocks appear only if the spec produced no categorical group.
     ``resolve_color`` is the consumer's colour resolver.
     """
-    selection = (
-        resolve_legend_channels(spec.settings.get("legend"))
-        if channels is None
-        else resolve_legend_channels(channels)
-    )
+    selection, is_explicit = _selection_state(spec, channels, explicit)
     if not selection:
         return []
 
+    categorical_selection = tuple(
+        channel for channel in selection if channel in LEGEND_CHANNELS
+    )
+    continuous_selection = tuple(
+        channel for channel in selection if channel in CONTINUOUS_CHANNELS
+    )
+    block_candidates = (
+        continuous_selection if is_explicit else CONTINUOUS_CHANNELS
+    )
+
     groups: dict[str, LegendGroup] = {}
+    has_categorical = False
+    continuous_channels_seen: list[tuple[str, str, Any]] = []
 
     for layer in getattr(spec, "layers", ()) or ():
         geom_channels = _geom_channels(layer.geom)
         column_channels: dict[str, dict[str, Any]] = {}
-        for channel in selection:
-            if channel not in geom_channels:
+        for channel in categorical_selection:
+            visual_channel = channel
+            if channel == "marker" and channel not in geom_channels:
+                if "shape" in geom_channels and "shape" in layer.visual_mapping:
+                    visual_channel = "shape"
+                else:
+                    continue
+            elif channel not in geom_channels:
                 continue
-            value = layer.visual_mapping.get(channel)
+            value = layer.visual_mapping.get(visual_channel)
             if isinstance(value, pd.Series) and value.name:
                 column_channels.setdefault(value.name, {})[channel] = value
 
-        if not column_channels:
-            continue
-
         alpha_channel = layer.visual_mapping.get("alpha")
+        width_channel = layer.visual_mapping.get("width")
         resolved_alpha = (
             resolve_alpha_values(alpha_channel)
             if alpha_channel is not None
+            else None
+        )
+        resolved_width = (
+            resolve_width_values(width_channel)
+            if width_channel is not None
             else None
         )
 
@@ -235,6 +332,16 @@ def extract_legend_groups(
                     if pd.notna(alpha_value):
                         alpha = float(alpha_value)
 
+                width: float | None = None
+                if resolved_width is not None:
+                    width_value = (
+                        resolved_width.iloc[index]
+                        if isinstance(resolved_width, pd.Series)
+                        else resolved_width
+                    )
+                    if pd.notna(width_value):
+                        width = float(width_value)
+
                 subgroup: str | None = None
                 if subgroup_series is not None:
                     subgroup_value = subgroup_series.iloc[index]
@@ -250,6 +357,7 @@ def extract_legend_groups(
                     color=color,
                     linestyle=linestyle,
                     alpha=alpha,
+                    width=width,
                     subgroup=subgroup,
                 ))
 
@@ -257,12 +365,33 @@ def extract_legend_groups(
                 groups,
                 [LegendGroup(column=column, entries=entries)],
             )
+            has_categorical = True
+
+        for channel in block_candidates:
+            if channel not in geom_channels:
+                continue
+            series = layer.visual_mapping.get(channel)
+            if not isinstance(series, pd.Series) or not series.name:
+                continue
+            continuous_channels_seen.append((channel, str(series.name), series))
+
+    emit_continuous = is_explicit or not has_categorical
+    if emit_continuous:
+        for channel, column, series in continuous_channels_seen:
+            block = _scale_block(column, channel, series)
+            if block is None:
+                continue
+            if not is_explicit and len(block.entries) < 2:
+                continue
+            merge_legend_groups(groups, [block])
 
     return list(groups.values())
 
 
 __all__ = [
+    "CONTINUOUS_CHANNELS",
     "LEGEND_CHANNELS",
+    "SELECTABLE_LEGEND_CHANNELS",
     "LegendEntry",
     "LegendGroup",
     "resolve_legend_channels",

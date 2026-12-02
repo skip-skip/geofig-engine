@@ -913,11 +913,11 @@ class TestTemplateLegends:
         # Raw category labels ("A"/"B") would raise inside Line2D.
         render_legend_figure(accumulator)
 
-    def test_bivariate_style_channel_produces_no_group(self):
-        specs = build_template_specs(
-            make_df(), "bivariate", mapping={"x": "x", "y": "y", "style": "group"}
-        )
-        assert _legend_groups(specs).groups == []
+    def test_bivariate_style_channel_raises_clear_error(self):
+        with pytest.raises(ValueError, match="unknown mapping key 'style'"):
+            build_template_specs(
+                make_df(), "bivariate", mapping={"x": "x", "y": "y", "style": "group"}
+            )
 
     def test_timeseries_style_channel_yields_linestyles(self):
         specs = build_template_specs(
@@ -931,6 +931,47 @@ class TestTemplateLegends:
             LINESTYLES[1],
         ]
         render_legend_figure(accumulator)
+
+    def test_timeseries_width_channel_emits_scale_block(self):
+        data = make_df().assign(width=[1.0, 2.0, 3.0, 4.0])
+        specs = build_template_specs(
+            data, "timeseries", mapping={"x": "x", "y": "y", "width": "width"}
+        )
+        accumulator = _legend_groups(specs)
+
+        assert [g.column for g in accumulator.groups] == ["width: width"]
+        assert [e.width for e in accumulator.groups[0].entries] == [1.0, 3.0, 4.0]
+        render_legend_figure(accumulator)
+
+    def test_timeseries_alpha_decorates_and_explicit_selection_emits_block(self):
+        data = make_df().assign(alpha=[0.2, 0.4, 0.6, 0.8])
+        mapping = {"x": "x", "y": "y", "color": "group", "alpha": "alpha"}
+
+        default = _legend_groups(build_template_specs(data, "timeseries", mapping=mapping))
+        assert [g.column for g in default.groups] == ["group"]
+        assert [e.alpha for e in default.groups[0].entries] == [0.2, 0.6]
+
+        explicit = _legend_groups(
+            build_template_specs(
+                data,
+                "timeseries",
+                mapping=mapping,
+                settings={"legend": ["color", "alpha"]},
+            )
+        )
+        assert [g.column for g in explicit.groups] == ["group", "alpha: alpha"]
+
+    def test_boxplot_with_points_shared_width_mapping_emits_block(self):
+        data = make_df().assign(width=[1.0, 2.0, 3.0, 4.0])
+        specs = build_template_specs(
+            data,
+            "boxplot_with_points",
+            mapping={"x": "group", "y": "x", "width": "width"},
+        )
+        accumulator = _legend_groups(specs)
+
+        assert [g.column for g in accumulator.groups] == ["width: width"]
+        assert [e.width for e in accumulator.groups[0].entries] == [1.0, 3.0, 4.0]
 
     def test_bivariate_selection_limits_groups(self):
         specs = build_template_specs(

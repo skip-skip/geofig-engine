@@ -455,6 +455,77 @@ class TestDashboardLegendSelection:
         ]
         assert [entry["alpha"] for entry in groups[0]["entries"]] == [0.5, 0.6]
 
+    def test_width_scale_block_matches_accumulator(self):
+        frame = pd.DataFrame({
+            "x": [1.0, 2.0, 3.0, 4.0],
+            "y": [1.0, 2.0, 3.0, 4.0],
+            "w": [1.0, 2.0, 3.0, 4.0],
+        })
+        spec = FigureSpec(
+            data=frame,
+            mappings={},
+            settings={},
+            context={},
+            template_name="channels",
+            layers=[
+                LayerSpec(
+                    geom=GeomLine(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": frame["x"],
+                        "y": frame["y"],
+                        "width": frame["w"],
+                    },
+                ),
+            ],
+        )
+        payload = specs_to_dashboard_dict([spec])
+        groups = payload["figures"][0]["legend"]
+
+        assert groups == _accumulator_groups([spec])
+        assert [group["column"] for group in groups] == ["width: w"]
+        assert [entry["width"] for entry in groups[0]["entries"]] == [1.0, 3.0, 4.0]
+
+    def test_explicit_width_selection_adds_block_alongside_categorical(self):
+        frame = pd.DataFrame({
+            "x": [1.0, 2.0, 3.0],
+            "y": [1.0, 2.0, 3.0],
+            "site": ["u", "v", "u"],
+            "w": [1.0, 2.0, 3.0],
+        })
+        geom = Geom(
+            name="test",
+            required_channels=("x", "y"),
+            optional_channels=("color", "width"),
+        )
+        spec = FigureSpec(
+            data=frame,
+            mappings={},
+            settings={},
+            context={},
+            template_name="channels",
+            layers=[
+                LayerSpec(
+                    geom=geom,
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": frame["x"],
+                        "y": frame["y"],
+                        "color": pd.Series(["red", "blue", "red"], name="site"),
+                        "width": frame["w"],
+                    },
+                ),
+            ],
+        )
+        payload = specs_to_dashboard_dict([spec], legend=["color", "width"])
+
+        assert [group["column"] for group in payload["figures"][0]["legend"]] == [
+            "site",
+            "width: w",
+        ]
+        entries = payload["figures"][0]["legend"][1]["entries"]
+        assert [entry["width"] for entry in entries] == [1.0, 2.0, 3.0]
+
     def test_explicit_selection_argument(self):
         spec = _make_channel_spec()
         payload = specs_to_dashboard_dict([spec], legend=["marker", "color"])
@@ -508,7 +579,7 @@ class TestDashboardLegendSelection:
     def test_invalid_selection_raises(self):
         spec = _make_channel_spec()
         with pytest.raises(ValueError, match="color"):
-            specs_to_dashboard_dict([spec], legend="alpha")
+            specs_to_dashboard_dict([spec], legend="size")
 
 
 class TestDashboardLegendChildren:

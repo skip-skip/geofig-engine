@@ -254,6 +254,12 @@ qualified key and the canonical key, or two bindings for the same field, raises
 `ValueError`. Proxies and qualified keys come only from declared metadata; a
 `CoordPolar` coord never implies one.
 
+A registry template that publishes a mapping description rejects keys that no
+declared field or proxy resolves to, rather than silently ignoring them:
+`build_template_specs(df, "bivariate", mapping={"style": "group"})` raises
+`ValueError` naming the template and listing the accepted canonical, qualified,
+and proxy keys. Templates without a descriptor keep the historical pass-through.
+
 Seeded builders return `source="declared"`, `recipe="template"`, and
 `complete=True` without calling the builder, reading data, or rendering.
 Third-party builders without metadata are described by best-effort recipe

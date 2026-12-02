@@ -152,15 +152,23 @@ injects its colour resolver.
 | omitted / `None` / `True` | every bound `color`, `marker`, `style` column |
 | `"color"` | that channel only |
 | `["marker", "color"]` | those channels only, in the listed order |
+| `"alpha"` / `"width"` | that continuous channel's scale block |
 | `False` / `[]` | none |
-| `"alpha"`, `"width"`, `"size"`, `"x"`, `"y"`, unknown name | `ValueError` |
+| `"size"`, `"x"`, `"y"`, `"shape"`, unknown name | `ValueError` |
 | duplicate names | deduped, first occurrence wins |
 
-`alpha` decorates entries (it is copied to `LegendEntry.alpha` and applied to
-the handles) and never forms a group; `width` has no legend representation.
+`alpha` and `width` decorate categorical entries and never form a categorical
+group. A column-bound `alpha` / `width` also produces a continuous scale block
+keyed `"alpha: <column>"` / `"width: <column>"` with up to three entries
+(min, middle, max). Blocks appear when the channel is explicitly selected or by
+default only when the spec has no categorical group; constants never trigger a
+fallback block, and an explicitly empty selection stays empty. `shape` acts as
+`marker` for geoms that declare it (`GeomSitePoint`).
+
 Explicit API arguments (`LegendAccumulator(channels=...)`,
 `extract_legend(..., channels=...)`, `specs_to_dashboard_dict(legend=...)`)
-override the per-spec setting.
+override the per-spec setting and keep the block explicitness aligned with the
+accumulator.
 
 ### `LegendEntry` (frozen dataclass)
 
@@ -172,8 +180,12 @@ class LegendEntry:
     color: str = "#888888"
     linestyle: str = "-"
     alpha: float = 1.0
+    width: float | None = None
     subgroup: str | None = None
 ```
+
+Line handles draw with `entry.width` when present and fall back to 2 pt; alpha
+applies to every handle.
 
 ### `LegendGroup` (frozen dataclass)
 
@@ -212,7 +224,7 @@ Collects legend data incrementally as specs are built/rendered.
 | Method | Signature | Description |
 | --- | --- | --- |
 | `__init__` | `LegendAccumulator(channels=None)` | Optional explicit channel selection overriding each spec's `settings["legend"]`. |
-| `add_from_spec` | `add_from_spec(spec: FigureSpec)` | Scans `spec` and its depth-1 children for color/marker/style series, resolves glyphs/linestyles through `core.channels`, copies `alpha`, dedupes per column, and merges entries into groups. |
+| `add_from_spec` | `add_from_spec(spec: FigureSpec)` | Scans `spec` and its depth-1 children for color/marker/style/alpha/width series, resolves glyphs/linestyles through `core.channels`, copies `alpha` / `width`, emits continuous scale blocks, dedupes per column, and merges entries into groups. |
 | `groups` | property | `list[LegendGroup]` in insertion order. |
 | `clear` | `clear()` | Resets the accumulator. |
 
@@ -221,7 +233,8 @@ Collects legend data incrementally as specs are built/rendered.
 `render_legend_figure(legend_data: LegendAccumulator, figsize=(6, 4), fontsize=9) -> plt.Figure`
 — renders one legend column per group. Group headers are bold; subgroup
 headers are semibold and slightly smaller; line and marker handles use the
-entry's `alpha`. Returns a small empty figure when there are no groups.
+entry's `alpha` and `width` (2 pt when `width` is `None`). Returns a small
+empty figure when there are no groups.
 
 ---
 

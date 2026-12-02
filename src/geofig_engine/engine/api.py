@@ -600,8 +600,18 @@ def _resolve_mapping(
             field = candidates[0]
 
         if field is None:
-            global_mapping[key] = source
-            continue
+            accepted = sorted(
+                {
+                    name
+                    for candidate in description.mapping_fields
+                    for name in (candidate.qualified_key, candidate.key, *candidate.proxies)
+                }
+            )
+            raise ValueError(
+                f"unknown mapping key {key!r} for template "
+                f"{description.name!r}; declared mapping keys: "
+                + ", ".join(accepted)
+            )
 
         previous = resolved.get(field.qualified_key)
         if previous is not None:
