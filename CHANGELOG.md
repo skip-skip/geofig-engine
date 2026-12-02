@@ -6,7 +6,7 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
-## [v0.8.1] - 2026-12-01
+## [v0.8.2] - 2026-12-01
 
 ### Added
 
@@ -17,15 +17,30 @@ than the next MAJOR** (>= 1.0.0).
   continuous scale block (up to three entries: min, middle, max) keyed
   `"alpha: <column>"` / `"width: <column>"` when explicitly selected, or by
   default only when no categorical group is produced; constants never trigger a
-  fallback block. `LegendEntry` gains `width`, and matplotlib line handles draw
-  with it (2 pt when absent). `shape` now acts as `marker` for geoms that
-  declare it, so `GeomSitePoint` layers gain marker legend groups.
+  fallback block. `LegendEntry` gains `width`, matplotlib line handles draw with
+  it (2 pt when absent), and `extract_legend_groups` gains an `explicit` flag so
+  callers can force blocks alongside categorical groups. `shape` now acts as
+  `marker` for geoms that declare it, so `GeomSitePoint` layers gain marker
+  legend groups.
+
+### Fixed
+
+- **Undeclared registry mapping keys** (Phase 23.3): `_resolve_mapping` now
+  raises a clear `ValueError` when a user key resolves to no declared field or
+  proxy, naming the template and listing the accepted canonical, qualified, and
+  proxy keys. `bivariate` + `style` is rejected instead of silently ignored;
+  templates without a descriptor and `boxplot_with_points`' shared mapping keep
+  their behaviour.
+
+## [v0.8.1] - 2026-12-01
+
+### Added
+
 - **Legend channel selection** (Phase 23.1): `FigureSpec.settings["legend"]` now
   chooses which mapping groups appear — omitted / `None` / `True` keeps every
   bound `color` / `marker` / `style` column, `False` / `[]` produces none, and a
-  channel name or ordered sequence selects those channels. `alpha` / `width`
-  select continuous scale blocks (see the 23.3 entry); `size`, positional
-  channels, and unknown names raise `ValueError`.
+  channel name or ordered sequence selects those channels. `alpha`, `width`,
+  `size`, positional channels, and unknown names raise `ValueError`.
   `LegendAccumulator(channels=…)`, `extract_legend(..., channels=…)`, and
   `specs_to_dashboard_dict(legend=…)` override the per-spec setting.
   `render_template(..., savedir=…)` skips `legend.png` only for an explicit
@@ -38,17 +53,11 @@ than the next MAJOR** (>= 1.0.0).
 - **Renderer-free legend model** (Phase 23.1): new `geofig_engine.core.legend`
   holds the canonical `LegendEntry` / `LegendGroup`, `LEGEND_CHANNELS`,
   `resolve_legend_channels`, `iter_specs_with_children`, the group merge, and
-  `extract_legend_groups(spec, *, channels, explicit, resolve_color)`. The
+  `extract_legend_groups(spec, *, channels, resolve_color)`. The
   matplotlib accumulator and the dashboard serializer both delegate to it.
 
 ### Fixed
 
-- **Undeclared registry mapping keys** (Phase 23.3): `_resolve_mapping` now
-  raises a clear `ValueError` when a user key resolves to no declared field or
-  proxy, naming the template and listing the accepted canonical, qualified, and
-  proxy keys. `bivariate` + `style` is rejected instead of silently ignored;
-  templates without a descriptor and `boxplot_with_points`' shared mapping keep
-  their behaviour.
 - **Column-bound `alpha` / `width` / `style` channels** (Phase 23.2): the
   matplotlib handlers now honour mapped column values instead of crashing inside
   pandas/matplotlib. `point` / `site_point`, `bar` (incl. `stack` / `fill`),

@@ -738,7 +738,7 @@ column bindings for `alpha`, `width`, and `style` - per-element point/bar/box/
 violin/area/ribbon alpha, per-bar and per-box width, per-box linestyles, and
 per-segment `LineCollection` lines - plus precise single-artist `ValueError`s and
 the chart-failure matrix coverage). WP: `23_3_legend_continuous_channels`
-(shipped in v0.8.1: `LegendEntry.width` and width-aware handles, selectable
+(shipped in v0.8.2: `LegendEntry.width` and width-aware handles, selectable
 `alpha` / `width` continuous channels with min/middle/max scale blocks,
 explicit-vs-default block emission, `shape` → `marker` grouping for site
 points, and clear `ValueError`s for undeclared registry mapping keys). Full
