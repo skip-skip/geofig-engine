@@ -772,3 +772,20 @@ mapping contract and complete point-channel coverage, datetime-aware
 varying-line rendering, and triaxis `zlabel` plus working `grid: false`). Full
 suite: **2016 passed / 8 skipped** (the 8 skips are optional-dependency gates,
 not warning-policy skips).
+
+---
+
+## Phase 25 — Alpha channel normalization (shipped in v0.8.4)
+
+Visual `alpha` bindings are self-normalizing: any numeric column or constant is
+mapped into `0..1` through `resolve_alpha_values` instead of raising when a
+value falls outside the range. Values already inside the range pass through
+unchanged; out-of-range values are min-max scaled across the layer's finite
+values (minimum → transparent, maximum → opaque), a constant out-of-range
+value clips to the nearest bound, and missing values stay opaque. Renderers and
+legend continuous blocks share the resolver, so plot alphas and
+`alpha: <column>` samples always agree, and percent-style columns need no
+preprocessing. WP: `25_1_alpha_normalization_docs` (shipped in v0.8.4: API
+reference updates across `core`, `renderers`, `templates`, and `engine`). Full
+suite: **2025 passed / 8 skipped** (the 8 skips are optional-dependency gates,
+not warning-policy skips).

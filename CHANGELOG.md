@@ -6,7 +6,7 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
-## [Unreleased]
+## [v0.8.4] - 2026-12-04
 
 ### Changed
 
@@ -16,8 +16,8 @@ than the next MAJOR** (>= 1.0.0).
   (smallest → `0.0`, largest → `1.0`), a constant out-of-range value clips to
   the nearest bound, and missing values stay opaque (`1.0`). Renderers and the
   legend share `resolve_alpha_values`, so rendered alphas and `alpha: <column>`
-  continuous blocks always agree. API reference updates are tracked by the
-  Phase 25 docs ticket.
+  continuous blocks always agree. The API reference documents the rule and
+  the legend parity in `core`, `renderers`, and `templates`.
 
 ## [v0.8.3] - 2026-12-04
 
