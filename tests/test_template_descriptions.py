@@ -64,7 +64,7 @@ EXPECTED_PROXIES: dict[str, dict[str, list[str]]] = {
     "radar": {"x": ["theta"], "y": ["r"]},
     "isotope": {"x": ["d18O"], "y": ["dD", "deuterium"]},
     "timeseries": {"x": ["time", "date"], "y": ["value"]},
-    "site_map": {"x": ["longitude", "lon", "easting"], "y": ["latitude", "lat", "northing"]},
+    "site_map": {"x": ["longitude", "lon", "easting"], "y": ["latitude", "lat", "northing"], "marker": ["shape"]},
     "boxplot_with_points": {"x": ["group"], "y": ["value"]},
     "histogram": {"x": ["value"]},
     "anp_agp": {"x": ["agp"], "y": ["anp"]},
@@ -477,3 +477,37 @@ class TestNoUpstreamImports:
         source = Path(schema_module.__file__).read_text(encoding="utf-8")
         assert "import matplotlib" not in source
         assert "import pandas" not in source
+
+
+class TestDeclaredPointChannels:
+    @pytest.mark.parametrize(
+        ("key", "layer", "channels"),
+        [
+            ("triaxis", "point", ("color", "marker", "size", "alpha")),
+            ("boxplot_with_points", "point", ("marker", "size")),
+            ("radar", "line", ("style", "width", "alpha")),
+            (
+                "site_map",
+                "points",
+                ("marker", "size", "alpha"),
+            ),
+            ("particle_overlay", "points", ("marker", "alpha")),
+        ],
+    )
+    def test_channels_are_declared_on_their_layer(self, key, layer, channels):
+        fields = _fields(key)
+        for channel in channels:
+            assert channel in fields
+            assert fields[channel]["layer"] == layer
+            assert fields[channel]["qualified_key"] == f"{layer}.{channel}"
+            assert fields[channel]["binding"] == "column_or_value"
+
+    def test_site_map_marker_proxy(self):
+        assert _fields("site_map")["marker"]["proxies"] == ["shape"]
+
+    def test_seeded_canonical_keys_are_unique_per_template(self):
+        for descriptor in describe_templates()["templates"]:
+            keys = [
+                field["key"] for field in descriptor["mapping"]["fields"]
+            ]
+            assert len(keys) == len(set(keys)), descriptor["key"]

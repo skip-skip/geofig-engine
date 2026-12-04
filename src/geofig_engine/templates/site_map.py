@@ -696,6 +696,9 @@ class StatStreams(Stat):
         mapping_field("x", candidates=X_CANDIDATES, accepted_types=("number",), label="Longitude/easting", proxies=("longitude", "lon", "easting"), description="Longitude/easting column (longitude / lon / easting).", layer="points"),
         mapping_field("y", candidates=Y_CANDIDATES, accepted_types=("number",), label="Latitude/northing", proxies=("latitude", "lat", "northing"), description="Latitude/northing column (latitude / lat / northing).", layer="points"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Override for point grouping color.", layer="points"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", proxies=("shape",), description="Site marker grouping or constant (bound to the site-point shape channel).", layer="points"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Site marker size column or constant.", layer="points"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Site marker opacity column or constant.", layer="points"),
         mapping_field("boundary", candidates=BOUNDARY_CANDIDATES, accepted_types=("boolean", "number"), description="Boundary-flag column.", layer="boundary"),
         mapping_field("label", candidates=LABEL_CANDIDATES, accepted_types=("category",), description="Site/well name column.", layer="labels"),
     ],
@@ -724,7 +727,8 @@ def site_map_builder(
     and label columns auto-resolve from the provider frame by candidate
     names. A direct-builder mapping may pin ``x``/``y`` (coordinate columns),
     ``boundary`` (flag column), ``label`` (name column); ``color`` is a
-    per-call override on the points layer.
+    per-call override on the points layer. The points layer also accepts
+    ``marker`` (aliased ``shape``), ``size``, and ``alpha``.
 
     ``coord`` overrides the recipe's geographic coord (e.g. a non-WGS84
     ``crs`` activates the ``[geo]`` projection path). Basemap tiles are
@@ -781,6 +785,13 @@ def site_map_builder(
     # remap them onto provider columns; the boundary/labels stats row-filter,
     # so overriding their x/y with full-frame columns is an M1 edge (their
     # row sets must stay stat-aligned to keep the filtered series paired).
+    points_mapping: dict[str, Any] = {"x": "x", "y": "y", "color": "color"}
+    if "marker" in mapping:
+        points_mapping["shape"] = mapping["marker"]
+    for channel in ("size", "alpha"):
+        if channel in mapping:
+            points_mapping[channel] = mapping[channel]
+
     layers = [
         Layer(
             geom=GeomBoundary(),
@@ -800,7 +811,7 @@ def site_map_builder(
                 x_source=mapping.get("x"),
                 y_source=mapping.get("y"),
             ),
-            mapping={"x": "x", "y": "y", "color": "color"},
+            mapping=points_mapping,
             zorder=2,
         ),
         Layer(

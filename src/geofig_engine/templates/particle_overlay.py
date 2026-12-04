@@ -431,6 +431,8 @@ class StatParticleOverlay(Stat):
         mapping_field("class", candidates=CLASS_CANDIDATES, accepted_types=("category",), label="Particle class", proxies=("particle_class",), description="Particle class/phase column (particle_class).", layer="points"),
         mapping_field("area", candidates=AREA_CANDIDATES, accepted_types=("number",), label="Particle area", proxies=("particle_area",), description="Measured particle-area column (particle_area).", layer="points"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Override for point color on the points layer.", layer="points"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant on the points layer.", layer="points"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Marker opacity column or constant on the points layer.", layer="points"),
     ],
     data_requirements=[
         data_requirement("image", candidates=IMAGE_CANDIDATES, source="auto", description="Image-array cell column (required for the inset)."),
@@ -457,8 +459,8 @@ def particle_overlay_builder(
     ``x``/``y`` (centroid columns), ``class`` (color column), ``area`` (size
     column), ``image`` (array-cell column), and ``contour_x``/``contour_y``
     (vertex-list columns); ``color`` is a per-call override on the points
-    layer. An absent image column raises a clear ``ValueError`` rather than
-    rendering a blank figure.
+    layer, which also accepts ``marker`` and ``alpha``. An absent image column
+    raises a clear ``ValueError`` rather than rendering a blank figure.
 
     The ``TemplateRecipe`` import is deferred to call time so this template
     module never depends on ``engine.api`` at import time.
@@ -476,6 +478,13 @@ def particle_overlay_builder(
     # stats row-filter, so overriding their x/y with full-frame columns is an
     # M1 edge (their row sets must stay stat-aligned to keep the filtered
     # series paired) — mirroring the site_map boundary/labels layers.
+    points_mapping: dict[str, Any] = {
+        "x": "x", "y": "y", "color": "color", "size": "size",
+    }
+    for channel in ("marker", "alpha"):
+        if channel in mapping:
+            points_mapping[channel] = mapping[channel]
+
     layers = [
         Layer(
             geom=GeomImageInset(zoom=inset_zoom),
@@ -507,7 +516,7 @@ def particle_overlay_builder(
                 class_source=mapping.get("class"),
                 area_source=mapping.get("area"),
             ),
-            mapping={"x": "x", "y": "y", "color": "color", "size": "size"},
+            mapping=points_mapping,
             zorder=3,
         ),
         Layer(

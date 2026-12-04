@@ -744,3 +744,24 @@ explicit-vs-default block emission, `shape` → `marker` grouping for site
 points, and clear `ValueError`s for undeclared registry mapping keys). Full
 suite: **1983 passed / 8 skipped** (the 8 skips are optional-dependency gates,
 not warning-policy skips).
+
+---
+
+## 🚧 Phase 24 — Template-declared mapping contract & complete point channels (v0.9.0)
+
+Templates declare their mapping contract, and the audit found several templates
+that accept a visual channel in their execution flow but never declare it, so
+`_resolve_mapping` rejected the user's mapping with `unknown mapping key`. This
+phase documents the contract (fields are declared by the template, not inherited
+from its layers; `layer=` is an owner/qualifier hint; per-layer inheritance is
+rejected because duplicate canonical keys force ambiguity and cannot reach
+child-plan layers; schema-v3 per-layer declaration is the opt-in exception) and
+closes the gaps. `triaxis` gains point `marker`/`size`/`alpha`,
+`boxplot_with_points` gains point `marker`/`size`, `radar` gains line
+`style`/`width`/`alpha`, `site_map` gains point `marker` (proxy `shape`)/`size`/
+`alpha`, and `particle_overlay` gains point `marker`/`alpha` (`size` stays
+stat-driven). The resolver, `MappingField`, and schema version are unchanged,
+and `allow_additional` is documented as reserved/informational.
+
+WP: `24_1_template_mapping_gaps`. Full suite: **2004 passed / 8 skipped** (the 8
+skips are optional-dependency gates, not warning-policy skips).

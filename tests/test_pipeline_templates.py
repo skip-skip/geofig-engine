@@ -748,6 +748,78 @@ class TestTriaxisTemplate:
             ("cl",),
         )
 
+    def test_point_channels_reach_the_layer(self):
+        data = make_triaxis_df().assign(
+            group=["A", "A", "B"], size=[10.0, 20.0, 30.0], alpha=[0.2, 0.4, 0.6]
+        )
+        specs = build_template_specs(
+            data,
+            "triaxis",
+            mapping={
+                "x": "x",
+                "y": "y",
+                "z": "z",
+                "color": "group",
+                "marker": "group",
+                "size": "size",
+                "alpha": "alpha",
+            },
+        )
+        visual = specs[0].layers[0].visual_mapping
+        assert set(visual) == {"x", "y", "z", "color", "marker", "size", "alpha"}
+        assert list(visual["marker"]) == ["A", "A", "B"]
+        assert list(visual["size"]) == [10.0, 20.0, 30.0]
+        assert list(visual["alpha"]) == [0.2, 0.4, 0.6]
+
+    def test_qualified_point_marker_matches_canonical(self):
+        data = make_triaxis_df().assign(group=["A", "A", "B"])
+
+        def dump(mapping):
+            return json.dumps(
+                figure_spec_to_dict(
+                    build_template_specs(data, "triaxis", mapping=mapping)[0]
+                ),
+                sort_keys=True,
+                default=lambda value: (
+                    value.tolist() if hasattr(value, "tolist") else str(value)
+                ),
+            )
+
+        assert dump({"color": "group", "marker": "group"}) == dump(
+            {"point.color": "group", "point.marker": "group"}
+        )
+
+    def test_renders_point_channels(self):
+        data = make_triaxis_df().assign(
+            group=["A", "A", "B"], size=[10.0, 20.0, 30.0], alpha=[0.2, 0.4, 0.6]
+        )
+        figures = render_template(
+            data,
+            "triaxis",
+            mapping={
+                "color": "group",
+                "marker": "group",
+                "size": "size",
+                "alpha": "alpha",
+            },
+        )
+        collections = figures[0].axes[0].collections
+        assert sorted(
+            size for collection in collections for size in collection.get_sizes()
+        ) == [10.0, 20.0, 30.0]
+        assert sorted(
+            alpha for collection in collections for alpha in collection.get_alpha()
+        ) == pytest.approx([0.2, 0.4, 0.6])
+        accumulator = _legend_groups([build_template_specs(
+            data,
+            "triaxis",
+            mapping={"color": "group", "marker": "group"},
+        )[0]])
+        assert [group.column for group in accumulator.groups] == ["group"]
+        assert {entry.marker for entry in accumulator.groups[0].entries} == {
+            MARKER_STYLES[0], MARKER_STYLES[1]
+        }
+
     def test_renders_equilateral_triangle(self):
         figures = render_template(make_triaxis_df(), "triaxis")
         assert len(figures) == 1
@@ -918,6 +990,40 @@ class TestTemplateLegends:
             build_template_specs(
                 make_df(), "bivariate", mapping={"x": "x", "y": "y", "style": "group"}
             )
+
+    @pytest.mark.parametrize(
+        ("key", "expected_keys"),
+        [
+            (
+                "triaxis",
+                ("point.marker", "marker", "point.size", "size", "point.alpha", "alpha"),
+            ),
+            ("boxplot_with_points", ("point.marker", "marker", "point.size", "size")),
+            (
+                "radar",
+                ("line.style", "style", "line.width", "width", "line.alpha", "alpha"),
+            ),
+            (
+                "site_map",
+                (
+                    "points.marker",
+                    "marker",
+                    "shape",
+                    "points.size",
+                    "size",
+                    "points.alpha",
+                    "alpha",
+                ),
+            ),
+            ("particle_overlay", ("points.marker", "marker", "points.alpha", "alpha")),
+        ],
+    )
+    def test_unknown_key_error_lists_new_channels(self, key, expected_keys):
+        with pytest.raises(ValueError, match="unknown mapping key 'nope'") as excinfo:
+            build_template_specs(make_df(), key, mapping={"nope": "x"})
+        message = str(excinfo.value)
+        for expected in expected_keys:
+            assert expected in message
 
     def test_timeseries_style_channel_yields_linestyles(self):
         specs = build_template_specs(
@@ -1152,6 +1258,110 @@ class TestTemplateColumnBoundChannels:
         linestyles = [line.get_linestyle() for line in ax.lines]
         assert linestyles.count("--") == 10
         assert linestyles.count("-") == 10
+
+    def test_boxplot_with_points_marker_and_size(self):
+        from geofig_engine.core.geom import GeomBox
+
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 1.0, 2.0],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "group": ["A", "A", "B", "B"],
+                "marker": ["a", "b", "a", "b"],
+                "point_size": [10.0, 20.0, 30.0, 40.0],
+            }
+        )
+        mapping = {
+            "x": "x",
+            "y": "y",
+            "color": "group",
+            "marker": "marker",
+            "size": "point_size",
+        }
+        specs = build_template_specs(data, "boxplot_with_points", mapping=mapping)
+        point_layer = next(
+            layer for layer in specs[0].layers if isinstance(layer.geom, GeomPoint)
+        )
+        assert point_layer.visual_mapping["marker"].tolist() == ["a", "b", "a", "b"]
+        assert point_layer.visual_mapping["size"].tolist() == [10.0, 20.0, 30.0, 40.0]
+        assert any(
+            isinstance(layer.geom, GeomBox) for layer in specs[0].layers
+        )
+
+        baseline = render_template(
+            data, "boxplot_with_points", mapping={"x": "x", "y": "y", "color": "group"}
+        )[0].axes[0]
+        figures = render_template(data, "boxplot_with_points", mapping=mapping)
+        ax = figures[0].axes[0]
+        assert [
+            np.asarray(patch.get_path().vertices).tolist() for patch in ax.patches
+        ] == [
+            np.asarray(patch.get_path().vertices).tolist()
+            for patch in baseline.patches
+        ]
+        sizes = sorted(
+            size for collection in ax.collections for size in collection.get_sizes()
+        )
+        assert sizes == [10.0, 20.0, 30.0, 40.0]
+
+    def test_radar_line_channels(self):
+        from geofig_engine.core.geom import GeomArea, GeomLine
+
+        data = pd.DataFrame(
+            {
+                "x": ["a", "b", "c", "d"],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "style": ["a", "b", "a", "b"],
+                "width": [1.0, 2.0, 3.0, 4.0],
+                "alpha": [0.1, 0.2, 0.3, 0.4],
+            }
+        )
+        mapping = {
+            "x": "x",
+            "y": "y",
+            "style": "style",
+            "width": "width",
+            "alpha": "alpha",
+        }
+        specs = build_template_specs(data, "radar", mapping=mapping)
+        area_layer, line_layer = specs[0].layers
+        assert isinstance(area_layer.geom, GeomArea)
+        assert isinstance(line_layer.geom, GeomLine)
+        assert line_layer.visual_mapping["style"].tolist() == ["a", "b", "a", "b"]
+        assert line_layer.visual_mapping["width"].tolist() == [1.0, 2.0, 3.0, 4.0]
+        assert line_layer.visual_mapping["alpha"].tolist() == [0.1, 0.2, 0.3, 0.4]
+        assert area_layer.visual_mapping["alpha"] == pytest.approx(0.7)
+
+        figures = render_template(data, "radar", mapping=mapping)
+        ax = figures[0].axes[0]
+        collection = ax.collections[0]
+        assert list(collection.get_linewidths()) == pytest.approx(
+            resolve_width_values(data["width"]).tolist()
+        )
+        assert list(collection.get_alpha()) == pytest.approx(
+            resolve_alpha_values(data["alpha"]).tolist()
+        )
+        linestyles = collection.get_linestyles()
+        assert linestyles[0] == (0.0, None)
+        assert linestyles[1] != (0.0, None)
+        assert [patch.get_alpha() for patch in ax.patches] == pytest.approx([0.7])
+
+    def test_radar_constant_line_channels_keep_line2d(self):
+        data = pd.DataFrame(
+            {"x": ["a", "b", "c", "d"], "y": [1.0, 2.0, 3.0, 4.0]}
+        )
+        figures = render_template(
+            data,
+            "radar",
+            mapping={"x": "x", "y": "y", "style": "--", "width": 2.0, "alpha": 0.3},
+        )
+        ax = figures[0].axes[0]
+        assert len(ax.lines) == 1
+        line = ax.lines[0]
+        assert line.get_linestyle() == "--"
+        assert line.get_linewidth() == pytest.approx(2.0)
+        assert line.get_alpha() == pytest.approx(resolve_alpha_values(0.3))
+        assert [patch.get_alpha() for patch in ax.patches] == pytest.approx([0.7])
 
     def test_histogram_alpha_column_and_constant(self):
         data = make_df().assign(alpha=[0.1, 0.2, 0.3, 0.4])

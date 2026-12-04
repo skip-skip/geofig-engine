@@ -6,7 +6,8 @@ A standalone registry key that proves the canonical triaxis path: a
 :class:`~geofig_engine.core.coord.CoordTriaxis` projects them onto a local
 equilateral triangle. No domain columns or chemistry are named here; callers
 supply ``x`` / ``y`` / ``z`` (or the ``a`` / ``b`` / ``c`` proxies) mapping
-entries.
+entries. The point layer also accepts the canonical visual channels
+``color`` / ``marker`` / ``size`` / ``alpha``.
 """
 
 from typing import Any
@@ -24,6 +25,8 @@ TRIAXIS_DEFAULTS: dict[str, Any] = {
 }
 
 TRIAXIS_DEFAULT_MAPPING: dict[str, SourceType] = {"x": "x", "y": "y", "z": "z"}
+
+TRIAXIS_POINT_CHANNELS: tuple[str, ...] = ("color", "marker", "size", "alpha")
 
 
 def _slot_columns(value: SourceType) -> list[str]:
@@ -46,6 +49,9 @@ def _slot_columns(value: SourceType) -> list[str]:
         mapping_field("y", required=True, default="y", accepted_types=("number",), proxies=("b",), description="Second triaxis slot (bottom-left); one column or a sequence summed per row.", layer="point"),
         mapping_field("z", required=True, default="z", accepted_types=("number",), proxies=("c",), description="Third triaxis slot (bottom-right); one column or a sequence summed per row.", layer="point"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Optional point color grouping or constant.", layer="point"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Marker shape grouping or constant.", layer="point"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Marker size column or constant.", layer="point"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Marker opacity column or constant.", layer="point"),
     ],
 )
 def triaxis_builder(
@@ -77,8 +83,9 @@ def triaxis_builder(
     ]
 
     layer_mapping: dict[str, SourceType] = {"x": "x", "y": "y", "z": "z"}
-    if "color" in effective:
-        layer_mapping["color"] = effective["color"]
+    for channel in TRIAXIS_POINT_CHANNELS:
+        if channel in effective:
+            layer_mapping[channel] = effective[channel]
 
     layers = [
         Layer(

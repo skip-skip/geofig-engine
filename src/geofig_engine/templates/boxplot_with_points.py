@@ -26,6 +26,8 @@ from geofig_engine.engine.template_description import mapping_field, template_me
         mapping_field("style", accepted_types=("category",), binding="column_or_value", description="Box line style.", layer="box"),
         mapping_field("width", accepted_types=("number",), binding="column_or_value", description="Box width.", layer="box"),
         mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Opacity.", layer="box"),
+        mapping_field("marker", accepted_types=("category",), binding="column_or_value", description="Point marker grouping or constant.", layer="point"),
+        mapping_field("size", accepted_types=("number",), binding="column_or_value", description="Point size column or constant.", layer="point"),
     ],
 )
 def boxplot_with_points_builder(
@@ -38,7 +40,9 @@ def boxplot_with_points_builder(
     Forwards ``mapping`` and factory kwargs (``box_width``, ``jitter_width``,
     ``point_size``, ``point_alpha``, ``sort_mode``, ``smush``, ``showfliers``,
     ``showmeans``, ``show_n``, ``min_box_n``) to the legacy factory and adapts
-    its ``FigureTemplate`` to a recipe via ``recipe_from``. User ``settings``
+    its ``FigureTemplate`` to a recipe via ``recipe_from``. The factory applies
+    the mapping to both layers, so ``marker`` / ``size`` reach the overlaid
+    points while ``style`` / ``width`` stay box channels. User ``settings``
     merge on top of the recipe defaults.
 
     The ``engine.api`` imports are deferred to call time so this template

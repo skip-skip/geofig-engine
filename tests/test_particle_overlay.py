@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 import pandas as pd
 
-from geofig_engine import TEMPLATES, get_template, render_template
+from geofig_engine import TEMPLATES, build_template_specs, get_template, render_template
 from geofig_engine.core.coord import CoordCartesian
 from geofig_engine.core.geom import (
     GeomBoundary,
@@ -410,6 +410,30 @@ class TestParticleOverlayRender:
             "standard",
         }
         assert len({entry.color for entry in group.entries}) == 2
+
+    def test_marker_and_alpha_channels(self):
+        frame = PARTICLES_DF.assign(
+            marker=["a", "b", "a", "b"],
+            opacity=[0.2, 0.4, 0.6, 0.8],
+        )
+        mapping = {"marker": "marker", "alpha": "opacity"}
+        specs = build_template_specs(frame, "particle_overlay", mapping=mapping)
+        points = next(
+            layer for layer in specs[0].layers if isinstance(layer.geom, GeomPoint)
+        )
+        assert points.visual_mapping["marker"].tolist() == ["a", "b", "a", "b"]
+        assert points.visual_mapping["alpha"].tolist() == [0.2, 0.4, 0.6, 0.8]
+        # ``size`` stays the stat-produced area channel, not a channel input.
+        assert points.visual_mapping["size"].tolist() == [120.0, 300.0, 60.0, 180.0]
+
+        figures = render_template(frame, "particle_overlay", mapping=mapping)
+        collections = figures[0].axes[0].collections
+        assert sorted(
+            size for collection in collections for size in collection.get_sizes()
+        ) == [60.0, 120.0, 180.0, 300.0]
+        assert sorted(
+            alpha for collection in collections for alpha in collection.get_alpha()
+        ) == pytest.approx([0.2, 0.4, 0.6, 0.8])
 
 
 class TestSpecBuildIsMatplotlibFree:

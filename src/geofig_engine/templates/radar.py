@@ -31,6 +31,9 @@ RADAR_DEFAULTS: dict[str, Any] = {
         mapping_field("x", required=True, default="x", accepted_types=("category",), label="Angle (theta)", proxies=("theta",), description="Axis/category column used as the polar angle (theta).", layer="line"),
         mapping_field("y", required=True, default="y", accepted_types=("number",), label="Radius (r)", proxies=("r",), description="Radial value column used as the polar radius (r).", layer="line"),
         mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Optional series color grouping.", layer="line"),
+        mapping_field("style", accepted_types=("category",), binding="column_or_value", description="Line style grouping or constant.", layer="line"),
+        mapping_field("width", accepted_types=("number",), binding="column_or_value", description="Line width column or constant.", layer="line"),
+        mapping_field("alpha", accepted_types=("number",), binding="column_or_value", description="Line opacity column or constant.", layer="line"),
     ],
 )
 def radar_builder(
@@ -62,8 +65,9 @@ def radar_builder(
 
     layers: list[Layer] = []
     line_mapping: dict[str, SourceType] = {"x": "x", "y": "y", "label": "x_label"}
-    if "color" in effective_mapping:
-        line_mapping["color"] = effective_mapping["color"]
+    for channel in ("color", "style", "width", "alpha"):
+        if channel in effective_mapping:
+            line_mapping[channel] = effective_mapping[channel]
 
     color_col = str(effective_mapping["color"]) if "color" in effective_mapping else None
     y_scale = ScaleNormalize(range_min=0.0, range_max=1.0)

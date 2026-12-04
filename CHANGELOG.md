@@ -6,6 +6,27 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
+## [Unreleased]
+
+### Added
+
+- **Template mapping contract and complete point-channel coverage** (Phase
+  24.1): templates now declare every visual channel their builders forward, so
+  the audited gaps resolve instead of raising `unknown mapping key`. `triaxis`
+  exposes and forwards point `marker`, `size`, and `alpha` (alongside `color`);
+  `boxplot_with_points` exposes point `marker` and `size`; `radar` exposes and
+  forwards line `style`, `width`, and `alpha` (the area fill stays `fill_alpha`);
+  `site_map` exposes point `marker` (proxy `shape`, translated to the site-point
+  `shape` channel), `size`, and `alpha`; `particle_overlay` exposes point
+  `marker` and `alpha` while `size` remains the stat's `area` channel. Docs now
+  state the template-declared mapping contract (shared channels declared once;
+  per-layer inheritance rejected because it forces ambiguous canonical keys and
+  cannot reach child-plan layers; schema-v3 per-layer declaration is the opt-in
+  exception), the declare-only-what-is-forwarded audit rule, and that
+  `mapping.allow_additional` is reserved/informational. No resolver,
+  `MappingField`, or schema-version changes; canonical keys remain unique across
+  every seeded template.
+
 ## [v0.8.2] - 2026-12-01
 
 ### Added

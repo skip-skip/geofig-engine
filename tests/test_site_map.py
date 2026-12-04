@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 import pandas as pd
 
-from geofig_engine import TEMPLATES, get_template, render_template
+from geofig_engine import TEMPLATES, build_template_specs, get_template, render_template
 from geofig_engine.core.coord import CoordGeo
 from geofig_engine.core.geom import GeomSitePoint
 from geofig_engine.engine.api import _apply_mapping_override, recipe_from
@@ -33,6 +33,7 @@ from geofig_engine.renderers.matplotlib.legend import (
     LegendAccumulator,
     render_legend_figure,
 )
+from geofig_engine.serialize.converters import figure_spec_to_dict
 from geofig_engine.templates.site_map import (
     SITE_MAP_DEFAULTS,
     StatSiteMap,
@@ -401,6 +402,48 @@ class TestSiteMapRender:
         assert len(figures) == 1
         offsets = figures[0].axes[0].collections[0].get_offsets()
         assert len(offsets) == len(MERGED_DF)
+
+    def test_points_marker_size_and_alpha_channels(self):
+        frame = SAMPLE_DF.assign(
+            kind=["a", "b", "a", "b"],
+            point_size=[20.0, 30.0, 40.0, 50.0],
+            point_alpha=[0.2, 0.4, 0.6, 0.8],
+        )
+        settings = {"basemap": None, "contours": None, "streams": None}
+        mapping = {
+            "marker": "kind",
+            "size": "point_size",
+            "alpha": "point_alpha",
+        }
+        specs = build_template_specs(
+            frame, "site_map", mapping=mapping, settings=settings
+        )
+        points = next(
+            layer for layer in specs[0].layers if isinstance(layer.geom, GeomSitePoint)
+        )
+        assert points.visual_mapping["shape"].tolist() == ["a", "b", "a", "b"]
+        assert points.visual_mapping["size"].tolist() == [20.0, 30.0, 40.0, 50.0]
+        assert points.visual_mapping["alpha"].tolist() == [0.2, 0.4, 0.6, 0.8]
+
+        figures = render_template(frame, "site_map", mapping=mapping, settings=settings)
+        collections = figures[0].axes[0].collections
+        assert sorted(
+            size for collection in collections for size in collection.get_sizes()
+        ) == [20.0, 30.0, 40.0, 50.0]
+        assert sorted(
+            alpha for collection in collections for alpha in collection.get_alpha()
+        ) == pytest.approx([0.2, 0.4, 0.6, 0.8])
+
+    def test_shape_proxy_matches_marker_spec(self):
+        frame = SAMPLE_DF.assign(kind=["a", "b", "a", "b"])
+        settings = {"basemap": None, "contours": None, "streams": None}
+        marker_spec = build_template_specs(
+            frame, "site_map", mapping={"marker": "kind"}, settings=settings
+        )[0]
+        shape_spec = build_template_specs(
+            frame, "site_map", mapping={"shape": "kind"}, settings=settings
+        )[0]
+        assert figure_spec_to_dict(marker_spec) == figure_spec_to_dict(shape_spec)
 
     def test_labels_optional(self):
         frame = SAMPLE_DF.drop(columns=["name"])

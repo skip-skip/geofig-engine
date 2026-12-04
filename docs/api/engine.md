@@ -178,9 +178,11 @@ recipe plans.
 The seeded `triaxis` key is the generic layer-recipe path for three-slot
 figures: it binds `x` / `y` / `z` mapping slots (with `a` / `b` / `c` proxies)
 into a `StatTriaxisFractions` point layer and projects the normalized output
-with `CoordTriaxis` onto a local equilateral triangle. Set `grid_step` /
-`tick_step` in `settings` to change the triangle grid and tick spacing; the
-defaults reproduce the 20/40/60/80 appearance.
+with `CoordTriaxis` onto a local equilateral triangle. The optional point visual
+channels `color`, `marker`, `size`, and `alpha` (qualified keys `point.*`) bind
+on that layer. Set `grid_step` / `tick_step` in `settings` to change the
+triangle grid and tick spacing; the defaults reproduce the 20/40/60/80
+appearance.
 
 ```python
 render_template(df, "triaxis")  # df has x / y / z columns
@@ -229,6 +231,14 @@ and `proxies`. `qualified_key` is `layer.key` when `layer` is set and the
 canonical `key` otherwise. `required=True` means a usable binding is needed;
 `default` or an auto-detected `candidate` may satisfy it. `data.requirements`
 describes provider columns and shapes that are distinct from user mapping keys.
+
+Fields are declared by the template, not inherited from the layers it builds: a
+canonical key declared once binds globally, and `layer=` is an owner/qualifier
+hint rather than an inheritance hook. See
+[templates.md — template-declared mapping contract](templates.md#template-declared-mapping-contract)
+for the rationale. `mapping.allow_additional` is reserved/informational — it is
+published for front-services, but the resolver rejects unknown keys for every
+described template even when it is `true`.
 
 `proxies` are template-scoped aliases for a canonical `key`. `pie` and `radar`
 declare `theta` for `x` and `r` for `y`, so both of these calls produce the same
@@ -399,7 +409,7 @@ Anything else raises `TypeError`.
 | `npr_nnp` | `npr_nnp_builder` | `TemplateRecipe` | `npr_crit`, `nnp_crit`; `scales` is accepted as a direct builder kwarg. |
 | `anp_agp` | `anp_agp_builder` | `TemplateRecipe` | No template-specific flat keys; `scales` is accepted as a direct builder kwarg. |
 | `nagph_nag` | `nagph_nag_builder` | `TemplateRecipe` | No template-specific flat keys; `scales` is accepted as a direct builder kwarg. |
-| `triaxis` | `triaxis_builder` | `TemplateRecipe` | Generic three-slot triaxis layer (`x` / `y` / `z`, proxies `a` / `b` / `c`), `grid_step` / `tick_step`; canonical channel conventions. |
+| `triaxis` | `triaxis_builder` | `TemplateRecipe` | Generic three-slot triaxis layer (`x` / `y` / `z`, proxies `a` / `b` / `c`) with optional point channels `color` / `marker` / `size` / `alpha` (qualified `point.*`), `grid_step` / `tick_step`; canonical channel conventions. |
 | `piper` | `piper_builder` | `TemplateRecipe` | `left_tri`, `right_tri`, `title`, `labels`, `axis_label_policy`, `fontsize`, `point_size`; standard ion frame. |
 | `stiff` | `stiff_builder` | `TemplateRecipe` | `title`, `figsize`, `fontsize`; one-row ion frame (`ca`/`mg`/`na_k`/`cl`/`hco3`/`so4`). |
 

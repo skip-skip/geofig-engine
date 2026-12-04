@@ -28,6 +28,7 @@ from geofig_engine.templates import (
 ## Contents
 
 - [FigureTemplate (compatibility surface)](#figuretemplate-compatibility-surface)
+- [Template-declared mapping contract](#template-declared-mapping-contract)
 - [Native builders](#native-builders)
 - [Triaxis](#triaxis)
 - [Generic templates](#generic-templates)
@@ -93,6 +94,42 @@ such as `boxplot_with_points` still bind across all their layers.
 
 ---
 
+## Template-declared mapping contract
+
+Mapping channels are declared by the template, not inherited from the layers it
+builds. A template's `mapping_fields` is the contract: a canonical key declared
+once binds globally and is applied to every layer already bound to that source,
+so shared channels (for example a line layer and a point layer consuming the
+same `x`/`y`/`color` fields) are declared a single time.
+
+`layer=` names the field's primary owner and forms `qualified_key`
+(`layer.key`); it is a qualifier/owner hint, **not** an inheritance hook. The
+resolver does not walk a template's layers to derive fields, and declaring a
+channel does not by itself make a layer consume it — the builder must forward
+it.
+
+Per-layer inheritance was rejected. Deriving fields from every layer's `Geom`
+channels would declare the same canonical key twice (two point layers), raise
+`ambiguous mapping`, and force every caller onto `layer.key`. Composite plans
+are worse: `piper` keeps its point layers in `spec.children`, while layer-scoped
+overrides only walk the top-level `recipe.layers`, so duplicated per-child keys
+would fail with `mapping refers to unknown layer(s)`. Declaring the same
+canonical key on multiple layers (schema v3) therefore stays an opt-in
+exception, used only when a template deliberately scopes identical keys.
+
+Audit rule: declare a channel only when the builder/stat actually forwards it.
+A `Geom` optional channel is not sufficient evidence — `histogram`'s `width` is
+the stat's bin width, `pie`'s `width`/`color`/`label` are stat outputs, and the
+`bar`/`box` `label` channel is not consumed by the handlers.
+
+`mapping.allow_additional` is **reserved/informational**: unknown keys are
+rejected for every described template even when it is `True`, because the
+resolver does not consult it. It is not a pass-through switch; accepting
+unknown keys silently would hide typos. Declare a field (or reach the template
+through a `FigureTemplate`/custom `Layer`) to bind a new channel.
+
+---
+
 ## Native builders
 
 The eight layer-recipe builders seeded for the legacy factory keys share this
@@ -146,8 +183,13 @@ names.
 
 | Param | Type | Description |
 | --- | --- | --- |
-| `mapping` | `dict[str, SourceType] \| None` | Slots `x` / `y` / `z` (defaults to same-named columns) plus optional `color`. The `a` / `b` / `c` proxies normalize to `x` / `y` / `z` before the builder runs. |
+| `mapping` | `dict[str, SourceType] \| None` | Slots `x` / `y` / `z` (defaults to same-named columns) plus the optional point visual channels `color`, `marker`, `size`, and `alpha`. The `a` / `b` / `c` proxies normalize to `x` / `y` / `z` before the builder runs. |
 | `settings` | `dict[str, Any] \| None` | Renderer settings; `grid_step` / `tick_step` control the triangle grid and tick spacing (defaults reproduce 20/40/60/80). |
+
+`color`, `marker`, `size`, and `alpha` bind on the point layer (qualified keys
+`point.color`, `point.marker`, `point.size`, `point.alpha`). A mapping-less build
+produces `visual_mapping == {"x", "y", "z"}`; only channels present in the
+effective mapping are forwarded.
 
 **Defaults:** `{"figsize": (7, 7), "grid": True}`, `coord=CoordTriaxis()`, and
 mapping `{"x": "x", "y": "y", "z": "z"}`.
@@ -193,8 +235,12 @@ parameters.
 `style`, `width`, and `alpha` accept a column or constant on the box layer:
 `width` overrides `box_width` per box (dodge scaling kept), `style` sets the
 box/median/whisker/cap linestyles, and `alpha` sets the patch alpha. The point
-layer keeps its own per-point alpha; it ignores `width`/`style`. A categorical
-`x` is still rejected by the point layer's jitter (pre-existing limitation).
+layer keeps its own per-point alpha; it ignores `width`/`style`.
+
+`marker` and `size` bind on the overlaid point layer (qualified keys
+`point.marker`, `point.size`): `marker` chooses the glyph per point and `size`
+overrides `point_size`. The box layer ignores both. A categorical `x` is still
+rejected by the point layer's jitter (pre-existing limitation).
 
 **Defaults:** `{"figsize": (10, 6), "xscale": "linear", "yscale": "linear", "grid": True}`.
 
@@ -207,6 +253,8 @@ Line + point template using `GeomLine` and `GeomPoint`, sharing `mapping` and
 per segment (each series becomes a `LineCollection`); constants keep the plain
 `Line2D` output. See
 [renderers — column-bound channels](renderers.md#column-bound-channels).
+Because one mapping reaches both layers, `color` and `alpha` also apply to the
+point layer even though their field owner is `line`.
 
 **Defaults:** `{"figsize": (10, 6), "xscale": "linear", "yscale": "linear", "y2scale": "linear", "time_format": "%Y-%m-%d", "grid": True}`.
 
@@ -252,10 +300,15 @@ Radar/star template (`GeomArea` + `GeomLine` with `StatRadar`,
 
 | Param | Type | Description |
 | --- | --- | --- |
-| `mapping` | `dict[str, SourceType] \| None` | Must include `x` (axis/category) and `y` (value); may include `color`. |
+| `mapping` | `dict[str, SourceType] \| None` | Must include `x` (axis/category) and `y` (value); may include `color` and the line visual channels `style`, `width`, and `alpha` (qualified keys `line.style`, `line.width`, `line.alpha`). |
 | `fill` | `bool` | Draw the filled area layer (plus the line layer). |
 | `fill_alpha` | `float` | Area fill opacity. |
 | `shared_axes` | `bool` | Passed to `StatRadar`. |
+
+Column values for `style`/`width`/`alpha` resolve to per-segment linestyles,
+widths, and alphas through the shared resolvers; constants keep the plain
+`Line2D` output. The area layer always receives only the constant `fill_alpha`,
+so a mapped `alpha` never changes the fill.
 
 **Raises:** `ValueError` if `x` or `y` is missing from `mapping`.
 
@@ -441,14 +494,19 @@ side-effect-free. Notable declarations:
 
 - `bivariate`, `boxplot_with_points`, and `timeseries` expose `x`/`y` as required
   with `"x"`/`"y"` defaults plus optional visual channels.
+- `triaxis` exposes required `x`/`y`/`z` slot inputs plus the optional point
+  channels `color`, `marker`, `size`, and `alpha` (qualified keys `point.*`).
 - `histogram` exposes only `x`, `color`, and `alpha`; bin-derived `y`/`width`
   channels are deliberately hidden.
-- `pie` and `radar` expose their required category/value channels only, with
-  `theta` as a proxy for `x` and `r` as a proxy for `y`. These are accepted by
+- `pie` exposes its required category/value channels only, with `theta` as a
+  proxy for `x` and `r` as a proxy for `y`. `radar` adds the line channels
+  `style`, `width`, and `alpha` on layer `line`. These are accepted by
   `mapping={"theta": ..., "r": ...}` and normalized to `x` / `y` before the
   builder runs.
-- `site_map` and `particle_overlay` publish auto-detection `candidates` for
-  coordinate, group, label, boundary, image, class, and area columns.
+- `site_map` exposes point `marker` (proxy `shape`, translated to the site-point
+  `shape` channel), `size`, and `alpha`; `particle_overlay` exposes point
+  `marker` and `alpha`. Both publish auto-detection `candidates` for coordinate,
+  group, label, boundary, image, class, and area columns.
 - `piper` exposes required data columns plus visual mapping fields
   (`color`, `marker`, `size`, `alpha`) with `recipe="template"`; `stiff` now
   also reports `recipe="template"`, `complete=true`, and `data.row_count =
@@ -474,6 +532,7 @@ things in different templates — `value` is `x` for `histogram` but `y` for
 | `timeseries` | `y` | `value` |
 | `site_map` | `x` | `longitude`, `lon`, `easting` |
 | `site_map` | `y` | `latitude`, `lat`, `northing` |
+| `site_map` | `marker` | `shape` |
 | `boxplot_with_points` | `x` | `group` |
 | `boxplot_with_points` | `y` | `value` |
 | `histogram` | `x` | `value` |
