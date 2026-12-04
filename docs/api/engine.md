@@ -182,7 +182,9 @@ with `CoordTriaxis` onto a local equilateral triangle. The optional point visual
 channels `color`, `marker`, `size`, and `alpha` (qualified keys `point.*`) bind
 on that layer. Set `grid_step` / `tick_step` in `settings` to change the
 triangle grid and tick spacing; the defaults reproduce the 20/40/60/80
-appearance.
+appearance. `settings={"grid": False}` hides the interior grid lines, and
+`settings={"zlabel": ...}` overrides the right-edge (z-slot) label without
+changing the x/y labels.
 
 ```python
 render_template(df, "triaxis")  # df has x / y / z columns

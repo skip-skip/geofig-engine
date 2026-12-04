@@ -311,15 +311,18 @@ def _draw_triaxis_frame(ax, axis: AxisFormat, matrix, coord):
     ax.plot(tri_arr[:, 0], tri_arr[:, 1], color="black", linewidth=frame_lw, zorder=2)
 
     # -- internal grid at the configured grid step (local space) --
-    for t in _triaxis_steps(axis.coord_grid_step):
-        family1 = [(t, 0), (t * 0.5, t * SQRT3_2)]
-        family2 = [(t, 0), ((1 + t) / 2, (1 - t) * SQRT3_2)]
-        family3 = [(t * 0.5, t * SQRT3_2), (1 - t * 0.5, t * SQRT3_2)]
-        for fam in (family1, family2, family3):
-            fam_arr = np.array(fam, dtype=float)
-            ax.plot(fam_arr[:, 0], fam_arr[:, 1], color=grid_style.get("color", "gray"),
-                    linewidth=grid_style.get("linewidth", 0.3),
-                    linestyle=grid_style.get("linestyle", ":"), zorder=1)
+    # Opt-out via ``grid: false``, matching the cartesian frame. The outline,
+    # tick labels, edge labels, and optional arrows are not gated.
+    if axis.grid is not False:
+        for t in _triaxis_steps(axis.coord_grid_step):
+            family1 = [(t, 0), (t * 0.5, t * SQRT3_2)]
+            family2 = [(t, 0), ((1 + t) / 2, (1 - t) * SQRT3_2)]
+            family3 = [(t * 0.5, t * SQRT3_2), (1 - t * 0.5, t * SQRT3_2)]
+            for fam in (family1, family2, family3):
+                fam_arr = np.array(fam, dtype=float)
+                ax.plot(fam_arr[:, 0], fam_arr[:, 1], color=grid_style.get("color", "gray"),
+                        linewidth=grid_style.get("linewidth", 0.3),
+                        linestyle=grid_style.get("linestyle", ":"), zorder=1)
 
     # -- tick labels at the configured tick step (world-side text) --
     for tick_val in _triaxis_steps(axis.coord_tick_step):

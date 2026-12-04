@@ -833,6 +833,39 @@ class TestTriaxisTemplate:
             assert label in texts
         assert any(text in ("20", "40", "60", "80") for text in texts)
 
+    def test_default_zlabel_is_channel_name(self):
+        specs = build_template_specs(make_triaxis_df(), "triaxis")
+        assert isinstance(specs[0].coord, CoordTriaxis)
+        assert specs[0].coord.labels == ("x", "y", "z")
+
+    def test_zlabel_setting_overrides_only_z_edge(self):
+        specs = build_template_specs(
+            make_triaxis_df(), "triaxis", settings={"zlabel": "K"}
+        )
+        assert isinstance(specs[0].coord, CoordTriaxis)
+        assert specs[0].coord.labels == ("x", "y", "K")
+
+        figures = render_template(
+            make_triaxis_df(), "triaxis", settings={"zlabel": "K"}
+        )
+        texts = [text.get_text() for text in figures[0].axes[0].texts]
+        assert "K" in texts
+        assert "z" not in texts
+        for label in ("x", "y"):
+            assert label in texts
+
+    def test_grid_false_suppresses_interior_grid(self):
+        default_ax = render_template(make_triaxis_df(), "triaxis")[0].axes[0]
+        hidden_ax = render_template(
+            make_triaxis_df(), "triaxis", settings={"grid": False}
+        )[0].axes[0]
+        assert len(default_ax.lines) > 1
+        assert len(hidden_ax.lines) == 1
+        assert any(
+            text.get_text() in ("20", "40", "60", "80")
+            for text in hidden_ax.texts
+        )
+
 
 class TestLayerScopedMappingBinding:
     @staticmethod

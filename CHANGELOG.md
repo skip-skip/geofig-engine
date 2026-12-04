@@ -26,6 +26,12 @@ than the next MAJOR** (>= 1.0.0).
   `mapping.allow_additional` is reserved/informational. No resolver,
   `MappingField`, or schema-version changes; canonical keys remain unique across
   every seeded template.
+- **Triaxis z-slot label** (Phase 24.3): the `triaxis` template accepts an
+  optional `zlabel` setting that overrides the right-edge (z-slot) label on the
+  `CoordTriaxis` while the x/y edge labels keep their `x` / `y` defaults.
+  Cartesian `xlabel`/`ylabel` are unaffected; the setting is builder-scoped, so
+  there is no `AxisFormat` or coord-schema change and default rendering is
+  unchanged.
 
 ### Fixed
 
@@ -39,6 +45,10 @@ than the next MAJOR** (>= 1.0.0).
   The `render_boundary` `dtype=float` coercion is audited as the only other x/y
   float coercion and is intentional (lon/lat or pixel contour coordinates, never
   datetimes).
+- **Triaxis grid toggle** (Phase 24.3): `_draw_triaxis_frame` now honors
+  `grid: false`, suppressing the interior grid lines to match the cartesian
+  frame. The triangle outline, tick labels, edge labels, and optional axis
+  arrows still draw; default (`grid: true`) rendering is unchanged.
 
 ## [v0.8.2] - 2026-12-01
 

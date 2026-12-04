@@ -7,7 +7,9 @@ A standalone registry key that proves the canonical triaxis path: a
 equilateral triangle. No domain columns or chemistry are named here; callers
 supply ``x`` / ``y`` / ``z`` (or the ``a`` / ``b`` / ``c`` proxies) mapping
 entries. The point layer also accepts the canonical visual channels
-``color`` / ``marker`` / ``size`` / ``alpha``.
+``color`` / ``marker`` / ``size`` / ``alpha``. The optional ``zlabel`` setting
+overrides the right-edge (z-slot) label; the x/y slot labels keep their
+``x`` / ``y`` defaults.
 """
 
 from typing import Any
@@ -82,6 +84,10 @@ def triaxis_builder(
         _slot_columns(effective["z"]),
     ]
 
+    labels: tuple[str, str, str] | None = None
+    if options.get("zlabel") is not None:
+        labels = ("x", "y", str(options["zlabel"]))
+
     layer_mapping: dict[str, SourceType] = {"x": "x", "y": "y", "z": "z"}
     for channel in TRIAXIS_POINT_CHANNELS:
         if channel in effective:
@@ -98,7 +104,7 @@ def triaxis_builder(
     return TemplateRecipe(
         name="triaxis",
         layers=layers,
-        coord=CoordTriaxis(),
+        coord=CoordTriaxis(labels=labels),
         default_settings={**TRIAXIS_DEFAULTS, **options},
         mapping_consumed=True,
     )

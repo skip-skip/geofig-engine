@@ -1082,6 +1082,16 @@ def test_triaxis_tick_step_changes_tick_labels_independently():
     assert len(ax.lines) == 13
 
 
+def test_triaxis_grid_false_keeps_outline_and_ticks():
+    ax = _render_triaxis({"grid": False})
+    texts = [t.get_text() for t in ax.texts]
+    for label in ("20", "40", "60", "80"):
+        assert label in texts
+    # Only the triangle outline remains (no interior grid families).
+    assert len(ax.lines) == 1
+    assert ax.get_aspect() == 1
+
+
 def test_ternary_ion_labels_are_standalone_and_arrows_opt_in():
     from geofig_engine.core.geom import GeomLine
     from geofig_engine.core.layer import LayerSpec

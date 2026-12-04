@@ -761,8 +761,12 @@ closes the gaps. `triaxis` gains point `marker`/`size`/`alpha`,
 `style`/`width`/`alpha`, `site_map` gains point `marker` (proxy `shape`)/`size`/
 `alpha`, and `particle_overlay` gains point `marker`/`alpha` (`size` stays
 stat-driven). The resolver, `MappingField`, and schema version are unchanged,
-and `allow_additional` is documented as reserved/informational.
+and `allow_additional` is documented as reserved/informational. The phase also
+closes two triaxis-only follow-ups: `zlabel` overrides the right-edge (z-slot)
+label, and `grid: false` now suppresses the interior triangle grid instead of
+being ignored.
 
-WP: `24_1_template_mapping_gaps`, `24_2_datetime_varying_lines` (open). Full
-suite: **2012 passed / 8 skipped** (the 8 skips are optional-dependency gates,
+WP: `24_1_template_mapping_gaps`, `24_2_datetime_varying_lines`,
+`24_3_triaxis_zlabel_grid_toggle` (open). Full
+suite: **2016 passed / 8 skipped** (the 8 skips are optional-dependency gates,
 not warning-policy skips).

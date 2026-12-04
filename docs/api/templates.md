@@ -184,12 +184,17 @@ names.
 | Param | Type | Description |
 | --- | --- | --- |
 | `mapping` | `dict[str, SourceType] \| None` | Slots `x` / `y` / `z` (defaults to same-named columns) plus the optional point visual channels `color`, `marker`, `size`, and `alpha`. The `a` / `b` / `c` proxies normalize to `x` / `y` / `z` before the builder runs. |
-| `settings` | `dict[str, Any] \| None` | Renderer settings; `grid_step` / `tick_step` control the triangle grid and tick spacing (defaults reproduce 20/40/60/80). |
+| `settings` | `dict[str, Any] \| None` | Renderer settings; `grid_step` / `tick_step` control the triangle grid and tick spacing (defaults reproduce 20/40/60/80). `grid: false` hides the interior grid lines, and `zlabel` overrides the right-edge (z-slot) label. |
 
 `color`, `marker`, `size`, and `alpha` bind on the point layer (qualified keys
 `point.color`, `point.marker`, `point.size`, `point.alpha`). A mapping-less build
 produces `visual_mapping == {"x", "y", "z"}`; only channels present in the
 effective mapping are forwarded.
+
+`settings={"zlabel": "K"}` overrides only the right-edge (z-slot) label; the
+x/y edge labels stay `x` / `y` (cartesian `xlabel`/`ylabel` are unaffected).
+`settings={"grid": False}` removes the interior grid lines while keeping the
+triangle outline, tick labels, edge labels, and optional axis arrows.
 
 **Defaults:** `{"figsize": (7, 7), "grid": True}`, `coord=CoordTriaxis()`, and
 mapping `{"x": "x", "y": "y", "z": "z"}`.
