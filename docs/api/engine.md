@@ -180,7 +180,8 @@ figures: it binds `x` / `y` / `z` mapping slots (with `a` / `b` / `c` proxies)
 into a `StatTriaxisFractions` point layer and projects the normalized output
 with `CoordTriaxis` onto a local equilateral triangle. The optional point visual
 channels `color`, `marker`, `size`, and `alpha` (qualified keys `point.*`) bind
-on that layer. Set `grid_step` / `tick_step` in `settings` to change the
+on that layer; an out-of-range `alpha` column is normalized to `0..1`. Set
+`grid_step` / `tick_step` in `settings` to change the
 triangle grid and tick spacing; the defaults reproduce the 20/40/60/80
 appearance. `settings={"grid": False}` hides the interior grid lines, and
 `settings={"zlabel": ...}` overrides the right-edge (z-slot) label without

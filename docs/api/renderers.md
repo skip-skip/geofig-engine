@@ -96,7 +96,9 @@ figures[0].show()   # render_template returns list[Figure] (no specs/legend)
 `alpha` (number), `width` (number), and `style` (category) accept either a
 constant or a mapped column. Validation comes from the shared resolvers in
 [`geofig_engine.core.channels`](core.md#visual-channel-resolvers), so the plot
-and the legend agree on resolved values:
+and the legend agree on resolved values. Out-of-range `alpha` input is
+min-max normalized to `0..1` (a constant clips to the nearest bound), so a
+percent-style column needs no preprocessing:
 
 | Geom | `alpha` | `width` | `style` |
 | --- | --- | --- | --- |
@@ -126,7 +128,8 @@ Notes:
   binds `width` on the box layer while the point layer ignores it).
 - Invalid constants raise the same errors: `style` must be a matplotlib
   linestyle (`core.channels.LINESTYLES` plus `"none"` / `" "`), `alpha` must be
-  numeric in `0..1`, and `width` must be non-negative.
+  numeric (out-of-range values normalize to `0..1`), and `width` must be
+  non-negative.
 
 ---
 
@@ -160,7 +163,9 @@ injects its colour resolver.
 `alpha` and `width` decorate categorical entries and never form a categorical
 group. A column-bound `alpha` / `width` also produces a continuous scale block
 keyed `"alpha: <column>"` / `"width: <column>"` with up to three entries
-(min, middle, max). Blocks appear when the channel is explicitly selected or by
+(min, middle, max). `alpha` samples come from `resolve_alpha_values`, so an
+out-of-range column is normalized before sampling and the block matches the
+rendered alphas. Blocks appear when the channel is explicitly selected or by
 default only when the spec has no categorical group; constants never trigger a
 fallback block, and an explicitly empty selection stays empty. `shape` acts as
 `marker` for geoms that declare it (`GeomSitePoint`).

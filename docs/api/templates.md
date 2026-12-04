@@ -187,7 +187,8 @@ names.
 | `settings` | `dict[str, Any] \| None` | Renderer settings; `grid_step` / `tick_step` control the triangle grid and tick spacing (defaults reproduce 20/40/60/80). `grid: false` hides the interior grid lines, and `zlabel` overrides the right-edge (z-slot) label. |
 
 `color`, `marker`, `size`, and `alpha` bind on the point layer (qualified keys
-`point.color`, `point.marker`, `point.size`, `point.alpha`). A mapping-less build
+`point.color`, `point.marker`, `point.size`, `point.alpha`); an out-of-range
+`alpha` column is normalized to `0..1`. A mapping-less build
 produces `visual_mapping == {"x", "y", "z"}`; only channels present in the
 effective mapping are forwarded.
 
@@ -239,7 +240,8 @@ parameters.
 
 `style`, `width`, and `alpha` accept a column or constant on the box layer:
 `width` overrides `box_width` per box (dodge scaling kept), `style` sets the
-box/median/whisker/cap linestyles, and `alpha` sets the patch alpha. The point
+box/median/whisker/cap linestyles, and `alpha` sets the patch alpha (an
+out-of-range `alpha` column is normalized to `0..1`). The point
 layer keeps its own per-point alpha; it ignores `width`/`style`.
 
 `marker` and `size` bind on the overlaid point layer (qualified keys
@@ -256,7 +258,8 @@ Line + point template using `GeomLine` and `GeomPoint`, sharing `mapping` and
 
 `style`, `width`, and `alpha` accept columns on the line layer and are drawn
 per segment (each series becomes a `LineCollection`); constants keep the plain
-`Line2D` output. See
+`Line2D` output. Out-of-range `alpha` columns are normalized to `0..1` before
+segments are built. See
 [renderers — column-bound channels](renderers.md#column-bound-channels).
 Because one mapping reaches both layers, `color` and `alpha` also apply to the
 point layer even though their field owner is `line`.
@@ -269,7 +272,7 @@ Bar histogram (`GeomBar` + `StatBin` on `mapping["x"]`).
 
 | Param | Type | Description |
 | --- | --- | --- |
-| `mapping` | `dict[str, SourceType] \| None` | Must include `x`; may include `color` and `alpha` (forwarded to the `StatBin`). |
+| `mapping` | `dict[str, SourceType] \| None` | Must include `x`; may include `color` and `alpha` (forwarded to the `StatBin`; an out-of-range `alpha` column is normalized to `0..1`). |
 | `scales` | `dict[str, Scale] \| None` | Per-channel scales. |
 | `bins` | `int \| str` | Bin count (or binning spec) for `StatBin`. |
 | `density` | `bool` | Density-weighted histogram. |
@@ -311,7 +314,8 @@ Radar/star template (`GeomArea` + `GeomLine` with `StatRadar`,
 | `shared_axes` | `bool` | Passed to `StatRadar`. |
 
 Column values for `style`/`width`/`alpha` resolve to per-segment linestyles,
-widths, and alphas through the shared resolvers; constants keep the plain
+widths, and alphas through the shared resolvers (out-of-range `alpha` columns
+are normalized to `0..1`); constants keep the plain
 `Line2D` output. The area layer always receives only the constant `fill_alpha`,
 so a mapped `alpha` never changes the fill.
 
@@ -326,8 +330,8 @@ so a mapped `alpha` never changes the fill.
 These prepend reference/annotation layers to a final data point layer and
 stamp hydrogeochemical default settings. The point layer takes the provided
 `mapping`/`scales`; the reference layers use constant mappings. A mapped
-`alpha` column or constant applies to the data points; the reference layers
-only accept a constant `alpha`.
+`alpha` column or constant applies to the data points (out-of-range values are
+normalized to `0..1`); the reference layers only accept a constant `alpha`.
 
 ### `npr_nnp(mapping=None, npr_crit=3, nnp_crit=20, scales=None)`
 
@@ -417,7 +421,7 @@ of this section remain direct compatibility entry points.
 The frame must contain the six ion columns (or the columns named by
 `left_tri` / `right_tri`). `mapping` may add visual channels such as `color`,
 `marker`, or `alpha`; an `alpha` column is applied per point in every one of
-the three point layers.
+the three point layers, with out-of-range values normalized to `0..1`.
 
 ### `stiff_builder(mapping=None, settings=None, **_) -> TemplateRecipe`
 
@@ -512,6 +516,12 @@ side-effect-free. Notable declarations:
   `shape` channel), `size`, and `alpha`; `particle_overlay` exposes point
   `marker` and `alpha`. Both publish auto-detection `candidates` for coordinate,
   group, label, boundary, image, class, and area columns.
+- Column-bound `alpha` accepts any numeric scale: values already inside `0..1`
+  pass through, anything else is min-max scaled across the layer's finite
+  values (minimum → fully transparent, maximum → opaque), and constants
+  outside the range clip to the nearest bound. Missing values stay opaque.
+  The legend's continuous `alpha: <column>` blocks use the same normalized
+  values.
 - `piper` exposes required data columns plus visual mapping fields
   (`color`, `marker`, `size`, `alpha`) with `recipe="template"`; `stiff` now
   also reports `recipe="template"`, `complete=true`, and `data.row_count =

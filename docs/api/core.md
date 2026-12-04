@@ -398,6 +398,8 @@ required or optional; it is available for generic triaxis geoms and coords.
   the geoms above. Whether a binding is honoured per element or only as a
   constant is a handler detail; see
   [renderers.md](renderers.md#column-bound-channels) for the per-geom matrix.
+  Out-of-range `alpha` bindings are normalized to `0..1` (see the
+  [visual channel resolvers](#visual-channel-resolvers)).
 
 ---
 
@@ -866,7 +868,10 @@ is explicitly selected, or by default only when the spec produced no categorical
 group. Blocks sample up to three unique finite values (min, middle, max) in
 ascending order and are keyed `"alpha: <column>"` / `"width: <column>"`;
 constant values never emit a fallback block. An explicitly empty selection
-returns `[]`.
+returns `[]`. `alpha` samples are read after
+[`resolve_alpha_values`](#visual-channel-resolvers), so an out-of-range column
+is normalized to `0..1` before sampling and the block always matches the
+rendered alphas.
 
 `resolve_color` is injected by the consumer (matplotlib palette rules for the
 renderer, CSS / `DEFAULT_PALETTE` rules for the serializer).
@@ -881,7 +886,7 @@ selection governs its children.
 | --- | --- |
 | `resolve_marker_values(values)` | `None` / a `str` pass through; a single valid glyph passes through; otherwise unique values map to `MARKER_STYLES` in first-occurrence order (cycling). |
 | `resolve_style_values(values)` | Same rule against `LINESTYLES` (`"-"`, `"--"`, `"-."`, `":"`). |
-| `resolve_alpha_values(values)` | Coerces to float, validates `0..1`, maps missing values to `1.0`. |
+| `resolve_alpha_values(values)` | Coerces to float; values already inside `0..1` pass through, anything else is min-max scaled across the finite values (minimum → `0.0`, maximum → `1.0`), a constant out-of-range value clips to the nearest bound, and missing values become `1.0` (opaque). Non-numeric input raises `ValueError`. |
 | `resolve_width_values(values)` | Coerces to float, validates `>= 0`, leaves missing values as `NaN` for the caller's default. |
 
 `MARKER_STYLES` and `LINESTYLES` live here too, so plot handlers and legends
