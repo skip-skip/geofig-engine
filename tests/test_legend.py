@@ -1102,6 +1102,14 @@ class TestContinuousLegendChannels:
         assert [e.label for e in groups[0].entries] == ["0.2", "0.6", "0.8"]
         assert [e.alpha for e in groups[0].entries] == [0.2, 0.6, 0.8]
 
+    def test_alpha_column_out_of_range_normalizes_scale_block(self):
+        alpha_series = pd.Series([20.0, 40.0, 60.0, 80.0], name="conf_pct")
+        groups = extract_legend([self._spec(alpha_series=alpha_series)])
+        assert [g.column for g in groups] == ["alpha: conf_pct"]
+        assert [e.alpha for e in groups[0].entries] == pytest.approx(
+            [0.0, 2 / 3, 1.0]
+        )
+
     def test_width_only_default_emits_scale_block(self):
         spec = self._spec(width="column")
         groups = extract_legend([spec])

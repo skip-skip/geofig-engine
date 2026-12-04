@@ -6,6 +6,19 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
+## [Unreleased]
+
+### Changed
+
+- **Alpha auto-normalization**: column-bound and constant `alpha` values outside
+  `0..1` no longer raise `ValueError`. Values already inside the range pass
+  through unchanged; anything else is min-max scaled across the finite values
+  (smallest → `0.0`, largest → `1.0`), a constant out-of-range value clips to
+  the nearest bound, and missing values stay opaque (`1.0`). Renderers and the
+  legend share `resolve_alpha_values`, so rendered alphas and `alpha: <column>`
+  continuous blocks always agree. API reference updates are tracked by the
+  Phase 25 docs ticket.
+
 ## [v0.8.3] - 2026-12-04
 
 ### Added

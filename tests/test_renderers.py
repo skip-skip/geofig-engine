@@ -1179,7 +1179,6 @@ class TestColumnBoundChannels:
         "visual_mapping, match",
         [
             ({"style": "wavy"}, "'style' must be a matplotlib linestyle"),
-            ({"alpha": 1.5}, "alpha values must be between 0 and 1"),
             ({"width": -1.0}, "width values must be non-negative"),
             ({"alpha": "high"}, "alpha must be numeric"),
         ],
@@ -1192,6 +1191,35 @@ class TestColumnBoundChannels:
         }
         with pytest.raises(ValueError, match=match):
             self._render(GeomLine(), mapping)
+
+    def test_out_of_range_alpha_constant_is_clipped(self):
+        fig = self._render(
+            GeomLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 5.0]),
+                "alpha": 1.5,
+            },
+        )
+        try:
+            assert fig.axes[0].lines[0].get_alpha() == pytest.approx(1.0)
+        finally:
+            plt.close(fig)
+
+    def test_out_of_range_alpha_series_is_normalized(self):
+        fig = self._render(
+            GeomLine(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 5.0]),
+                "alpha": pd.Series([10.0, 20.0, 30.0]),
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx([0.0, 0.5])
+        finally:
+            plt.close(fig)
 
 
 class TestMatplotlibRendererCoord:

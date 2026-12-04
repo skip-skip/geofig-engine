@@ -91,6 +91,12 @@ class TestResolveAlphaValues:
     def test_scalar_passes_through(self):
         assert resolve_alpha_values(0.4) == pytest.approx(0.4)
 
+    def test_scalar_above_one_is_clipped(self):
+        assert resolve_alpha_values(1.5) == 1.0
+
+    def test_scalar_below_zero_is_clipped(self):
+        assert resolve_alpha_values(-0.5) == 0.0
+
     def test_scalar_nan_becomes_opaque(self):
         assert resolve_alpha_values(float("nan")) == 1.0
 
@@ -98,9 +104,25 @@ class TestResolveAlphaValues:
         result = resolve_alpha_values(pd.Series([0.25, None]))
         assert list(result) == [0.25, 1.0]
 
-    def test_out_of_range_raises(self):
-        with pytest.raises(ValueError, match="between 0 and 1"):
-            resolve_alpha_values(pd.Series([0.5, 1.5]))
+    def test_series_within_range_passes_through(self):
+        result = resolve_alpha_values(pd.Series([0.2, 0.6, 0.9]))
+        assert list(result) == pytest.approx([0.2, 0.6, 0.9])
+
+    def test_series_out_of_range_is_min_max_normalized(self):
+        result = resolve_alpha_values(pd.Series([10.0, 20.0, 30.0]))
+        assert list(result) == pytest.approx([0.0, 0.5, 1.0])
+
+    def test_series_below_zero_is_min_max_normalized(self):
+        result = resolve_alpha_values(pd.Series([-2.0, 0.0, 2.0]))
+        assert list(result) == pytest.approx([0.0, 0.5, 1.0])
+
+    def test_constant_out_of_range_series_is_clipped(self):
+        result = resolve_alpha_values(pd.Series([2.0, 2.0]))
+        assert list(result) == pytest.approx([1.0, 1.0])
+
+    def test_normalization_keeps_missing_values_opaque(self):
+        result = resolve_alpha_values(pd.Series([10.0, None, 30.0]))
+        assert list(result) == pytest.approx([0.0, 1.0, 1.0])
 
     def test_non_numeric_raises(self):
         with pytest.raises(ValueError, match="alpha"):

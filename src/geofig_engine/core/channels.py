@@ -112,7 +112,10 @@ def _numeric(values: Any, channel: str) -> tuple[Any, bool]:
 def resolve_alpha_values(values: Any) -> Any:
     """Normalize alpha input into floats in ``0..1``.
 
-    Missing values become ``1.0`` (opaque). Non-numeric or out-of-range input
+    Values already inside ``0..1`` pass through unchanged. Values outside the
+    range are min-max scaled across the finite values, so the smallest becomes
+    ``0.0`` and the largest ``1.0``; a constant out-of-range value is clipped to
+    the nearest bound. Missing values become ``1.0`` (opaque). Non-numeric input
     raises ``ValueError`` naming the offending values.
     """
     if values is None:
@@ -121,18 +124,20 @@ def resolve_alpha_values(values: Any) -> Any:
     if is_scalar:
         if pd.isna(numeric):
             return 1.0
-        if numeric < 0.0 or numeric > 1.0:
-            raise ValueError(
-                f"alpha values must be between 0 and 1; got {[numeric]}"
-            )
-        return float(numeric)
-    out_of_range = numeric[(numeric < 0.0) | (numeric > 1.0)]
-    if len(out_of_range):
-        offending = sorted({float(value) for value in out_of_range})
-        raise ValueError(
-            f"alpha values must be between 0 and 1; got {offending}"
-        )
-    return numeric.fillna(1.0)
+        return float(min(max(numeric, 0.0), 1.0))
+    finite = numeric.dropna()
+    if finite.empty:
+        return numeric.fillna(1.0)
+    low = float(finite.min())
+    high = float(finite.max())
+    if low >= 0.0 and high <= 1.0:
+        return numeric.fillna(1.0)
+    span = high - low
+    if span == 0.0:
+        clipped = 1.0 if low > 1.0 else 0.0
+        return numeric.where(numeric.isna(), clipped).fillna(1.0)
+    scaled = (numeric - low) / span
+    return scaled.fillna(1.0)
 
 
 def resolve_width_values(values: Any) -> Any:

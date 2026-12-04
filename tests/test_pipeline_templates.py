@@ -1170,6 +1170,18 @@ class TestTemplateColumnBoundChannels:
         collection = figures[0].axes[0].collections[0]
         assert list(collection.get_alpha()) == pytest.approx([0.1, 0.2, 0.3, 0.4])
 
+    def test_alpha_column_out_of_range_is_normalized(self):
+        data = make_df().assign(alpha=[10.0, 20.0, 30.0, 40.0])
+        figures = render_template(
+            data=data,
+            template="bivariate",
+            mapping={"x": "x", "y": "y", "color": "group", "alpha": "alpha"},
+        )
+        collection = figures[0].axes[0].collections[0]
+        assert list(collection.get_alpha()) == pytest.approx(
+            [0.0, 1 / 3, 2 / 3, 1.0]
+        )
+
     @pytest.mark.parametrize("key", ALPHA_TEMPLATES)
     def test_alpha_constant_renders(self, key):
         figures = render_template(
