@@ -16,9 +16,12 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.dates as mdates
 import numpy as np
 import pytest
 import pandas as pd
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.collections import LineCollection
 
 from geofig_engine import (
     TEMPLATES,
@@ -1362,6 +1365,66 @@ class TestTemplateColumnBoundChannels:
         assert line.get_linewidth() == pytest.approx(2.0)
         assert line.get_alpha() == pytest.approx(resolve_alpha_values(0.3))
         assert [patch.get_alpha() for patch in ax.patches] == pytest.approx([0.7])
+
+    @staticmethod
+    def _datetime_frame(tz: str | None) -> pd.DataFrame:
+        times = pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-03"])
+        if tz is not None:
+            times = times.tz_localize(tz)
+        return pd.DataFrame({"time": times, "value": [1.0, 2.0, 3.0]})
+
+    @pytest.mark.parametrize("tz", [None, "UTC"])
+    @pytest.mark.parametrize("channel", ["alpha", "width", "style"])
+    def test_datetime_x_with_varying_channel_draws(self, tz, channel):
+        values = {
+            "alpha": [0.3, 0.6, 0.9],
+            "width": [1.0, 2.0, 3.0],
+            "style": ["a", "b", "a"],
+        }[channel]
+        data = self._datetime_frame(tz).assign(**{channel: values})
+        figures = render_template(
+            data,
+            "timeseries",
+            mapping={"x": "time", "y": "value", channel: channel},
+        )
+        ax = figures[0].axes[0]
+        FigureCanvasAgg(figures[0]).draw()
+
+        collections = [
+            collection
+            for collection in ax.collections
+            if isinstance(collection, LineCollection)
+        ]
+        assert len(collections) == 1
+        collection = collections[0]
+        dates = mdates.date2num(data["time"])
+        expected = [
+            [[dates[index], data["value"].iloc[index]], [dates[index + 1], data["value"].iloc[index + 1]]]
+            for index in range(len(data) - 1)
+        ]
+        np.testing.assert_allclose(collection.get_segments(), expected)
+        assert np.isfinite(np.asarray(collection.get_segments())).all()
+        assert np.isfinite(ax.get_xlim()).all()
+
+        if channel == "alpha":
+            assert list(collection.get_alpha()) == pytest.approx(values[:-1])
+        elif channel == "width":
+            assert list(collection.get_linewidths()) == pytest.approx(values[:-1])
+        else:
+            assert collection.get_linestyles()[0] == (0.0, None)
+            assert collection.get_linestyles()[1] != (0.0, None)
+
+    @pytest.mark.parametrize("tz", [None, "UTC"])
+    def test_datetime_x_scatter_path_draws(self, tz):
+        data = self._datetime_frame(tz).assign(alpha=[0.3, 0.6, 0.9])
+        figures = render_template(
+            data,
+            "bivariate",
+            mapping={"x": "time", "y": "value", "alpha": "alpha"},
+        )
+        FigureCanvasAgg(figures[0]).draw()
+        ax = figures[0].axes[0]
+        assert np.isfinite(ax.get_xlim()).all()
 
     def test_histogram_alpha_column_and_constant(self):
         data = make_df().assign(alpha=[0.1, 0.2, 0.3, 0.4])

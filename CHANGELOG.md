@@ -27,6 +27,19 @@ than the next MAJOR** (>= 1.0.0).
   `MappingField`, or schema-version changes; canonical keys remain unique across
   every seeded template.
 
+### Fixed
+
+- **Datetime x in varying-line rendering** (Phase 24.2): `_draw_varying_lines`
+  now normalizes x/y through a date-aware `_axis_values()` helper, converting
+  `datetime64` (naive or timezone-aware) inputs with `matplotlib.dates.date2num`
+  before building `LineCollection` segments. This fixes the `OverflowError` /
+  affine-transform failure (`int too big to convert`) and the timezone-aware
+  `TypeError` that occurred when a `timeseries`/line rendered column-bound
+  `alpha`, `width`, or `style` on a datetime x-axis. Numeric axes are unchanged.
+  The `render_boundary` `dtype=float` coercion is audited as the only other x/y
+  float coercion and is intentional (lon/lat or pixel contour coordinates, never
+  datetimes).
+
 ## [v0.8.2] - 2026-12-01
 
 ### Added

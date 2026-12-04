@@ -763,5 +763,6 @@ closes the gaps. `triaxis` gains point `marker`/`size`/`alpha`,
 stat-driven). The resolver, `MappingField`, and schema version are unchanged,
 and `allow_additional` is documented as reserved/informational.
 
-WP: `24_1_template_mapping_gaps`. Full suite: **2004 passed / 8 skipped** (the 8
-skips are optional-dependency gates, not warning-policy skips).
+WP: `24_1_template_mapping_gaps`, `24_2_datetime_varying_lines` (open). Full
+suite: **2012 passed / 8 skipped** (the 8 skips are optional-dependency gates,
+not warning-policy skips).

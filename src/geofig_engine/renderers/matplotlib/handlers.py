@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import matplotlib.dates as mdates
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
@@ -166,6 +167,23 @@ def _row_channel(values: Any, indices: np.ndarray) -> Any:
     return np.full(len(indices), values)
 
 
+def _axis_values(values: Any) -> np.ndarray:
+    """Return float axis values, mapping datetimes to Matplotlib date numbers.
+
+    ``LineCollection`` needs numeric segment coordinates. Datetimes must be
+    converted with :func:`matplotlib.dates.date2num` (which accepts a naive or
+    timezone-aware Series directly) rather than ``float``: the float value of a
+    ``datetime64`` is nanoseconds since the epoch (~1e18) and overflows the
+    renderer, while a timezone-aware Series raises ``TypeError``.
+    """
+    if pd.api.types.is_datetime64_any_dtype(values):
+        return np.asarray(mdates.date2num(values))
+    return np.asarray(
+        values.values if isinstance(values, pd.Series) else values,
+        dtype=float,
+    )
+
+
 def _draw_varying_lines(
     ax: Axes,
     x: Any,
@@ -185,8 +203,8 @@ def _draw_varying_lines(
     drawn as a ``LineCollection``. A segment between points *i* and *i+1* uses
     point *i*'s channel value; segments touching ``NaN`` are skipped.
     """
-    x_arr = np.asarray(x.values if isinstance(x, pd.Series) else x, dtype=float)
-    y_arr = np.asarray(y.values if isinstance(y, pd.Series) else y, dtype=float)
+    x_arr = _axis_values(x)
+    y_arr = _axis_values(y)
 
     if isinstance(color, pd.Series):
         color_arr = color.to_numpy()
@@ -1349,6 +1367,9 @@ def render_boundary(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> 
         raise ValueError("GeomBoundary requires both x and y channels")
 
     geom = layer_spec.geom  # GeomBoundary
+    # Audit (24_2): this is the only other x/y dtype=float coercion in the
+    # handlers. GeomBoundary carries lon/lat or pixel contour coordinates by
+    # contract, never datetimes, so numeric coercion is intentional.
     x_vals = np.asarray(x.values if isinstance(x, pd.Series) else x, dtype=float)
     y_vals = np.asarray(y.values if isinstance(y, pd.Series) else y, dtype=float)
     if len(x_vals) < 3 or len(y_vals) < 3:
