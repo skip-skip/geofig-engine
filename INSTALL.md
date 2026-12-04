@@ -41,7 +41,7 @@ Recommended when the receiving machine will develop or run tests.
 ```powershell
 git clone https://github.com/skip-skip/geofig-engine.git
 cd geofig-engine
-git checkout geofig-engine-v0.8.2
+git checkout geofig-engine-v0.8.3
 
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -62,7 +62,7 @@ For runtime-only use, omit the extra:
 python -m pip install -e .
 ```
 
-The constraints file pins the versions validated with v0.8.2. Omit `-c
+The constraints file pins the versions validated with v0.8.3. Omit `-c
 constraints.txt` if the receiving platform needs different wheels.
 
 ## Install from a wheel
@@ -75,7 +75,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 python -m pip install --upgrade pip
-python -m pip install geofig_engine-0.8.2-py3-none-any.whl
+python -m pip install geofig_engine-0.8.3-py3-none-any.whl
 ```
 
 Add optional capabilities explicitly:
@@ -90,13 +90,13 @@ On a machine with internet access, download the wheel and all dependencies:
 
 ```powershell
 python -m pip download -r constraints.txt -d wheels
-python -m pip download geofig_engine==0.8.2 -d wheels
+python -m pip download geofig_engine==0.8.3 -d wheels
 ```
 
 Transfer `wheels/` to the target machine, then:
 
 ```powershell
-python -m pip install --no-index --find-links wheels geofig-engine==0.8.2
+python -m pip install --no-index --find-links wheels geofig-engine==0.8.3
 ```
 
 Include the optional packages in the download set if `geo` or `network`
@@ -122,7 +122,7 @@ From a source checkout with the `dev` extra:
 PYTHONPATH=src pytest
 ```
 
-Expected baseline for v0.9.0: **2016 passed, 8 skipped**. The
+Expected baseline for v0.8.3: **2016 passed, 8 skipped**. The
 skips are optional-dependency gates, not warning-policy skips.
 
 Smoke test in any environment:
@@ -142,13 +142,13 @@ python -c "import geofig_engine as g; print(g.__file__)"
 From a clean checkout at the release tag:
 
 ```powershell
-git archive --format=zip --prefix=geofig-engine-v0.8.2/ geofig-engine-v0.8.2 -o geofig-engine-v0.8.2-source.zip
+git archive --format=zip --prefix=geofig-engine-v0.8.3/ geofig-engine-v0.8.3 -o geofig-engine-v0.8.3-source.zip
 python -m build --outdir dist
 Get-FileHash dist\* | Select-Object Path, Hash
 ```
 
-Publish the source archive, `dist/geofig_engine-0.8.2-py3-none-any.whl`,
-`dist/geofig_engine-0.8.2.tar.gz`, and the checksums together.
+Publish the source archive, `dist/geofig_engine-0.8.3-py3-none-any.whl`,
+`dist/geofig_engine-0.8.3.tar.gz`, and the checksums together.
 
 For publishing to TestPyPI and PyPI with tokens stored in a local `.env` file,
 see [RELEASING.md](RELEASING.md).

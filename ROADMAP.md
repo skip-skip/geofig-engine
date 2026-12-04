@@ -747,7 +747,7 @@ not warning-policy skips).
 
 ---
 
-## 🚧 Phase 24 — Template-declared mapping contract & complete point channels (v0.9.0)
+## 🚧 Phase 24 — Template-declared mapping contract & complete point channels (shipped in v0.8.3)
 
 Templates declare their mapping contract, and the audit found several templates
 that accept a visual channel in their execution flow but never declare it, so
@@ -766,7 +766,9 @@ closes two triaxis-only follow-ups: `zlabel` overrides the right-edge (z-slot)
 label, and `grid: false` now suppresses the interior triangle grid instead of
 being ignored.
 
-WP: `24_1_template_mapping_gaps`, `24_2_datetime_varying_lines`,
-`24_3_triaxis_zlabel_grid_toggle` (open). Full
+WP: `24_1_template_mapping_gaps`, `24_2_datetime_varying_lines`, and
+`24_3_triaxis_zlabel_grid_toggle` (shipped in v0.8.3: template-declared
+mapping contract and complete point-channel coverage, datetime-aware
+varying-line rendering, and triaxis `zlabel` plus working `grid: false`). Full
 suite: **2016 passed / 8 skipped** (the 8 skips are optional-dependency gates,
 not warning-policy skips).
