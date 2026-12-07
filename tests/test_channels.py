@@ -11,12 +11,74 @@ from geofig_engine.core.channels import (
     MARKER_STYLES,
     SIZE_RAMP,
     resolve_alpha_values,
+    resolve_color_values,
     resolve_marker_values,
     resolve_size_values,
     resolve_style_values,
     resolve_width_values,
 )
+from geofig_engine.io.markers import DEFAULT_PALETTE
 from geofig_engine.renderers.matplotlib.util import resolve_marker_series
+
+
+def _is_hex(value) -> bool:
+    return isinstance(value, str) and value.startswith("#")
+
+
+class TestResolveColorValues:
+    def test_none_returns_none(self):
+        assert (
+            resolve_color_values(None, DEFAULT_PALETTE, is_color_like=_is_hex)
+            is None
+        )
+
+    def test_scalar_valid_colour_passes_through(self):
+        assert (
+            resolve_color_values("#ff0000", DEFAULT_PALETTE, is_color_like=_is_hex)
+            == "#ff0000"
+        )
+
+    def test_valid_colour_array_passes_through(self):
+        series = pd.Series(["#ff0000", "#00ff00"], name="colour")
+        result = resolve_color_values(series, DEFAULT_PALETTE, is_color_like=_is_hex)
+        assert list(result) == ["#ff0000", "#00ff00"]
+
+    def test_categorical_values_map_in_first_occurrence_order(self):
+        series = pd.Series(["A", "B", "A"], name="group")
+        result = resolve_color_values(series, DEFAULT_PALETTE, is_color_like=_is_hex)
+        assert list(result) == [DEFAULT_PALETTE[0], DEFAULT_PALETTE[1], DEFAULT_PALETTE[0]]
+        assert result.iloc[0] == "#1f77b4"
+
+    def test_first_ten_categories_use_the_base_palette(self):
+        series = pd.Series([f"c{i}" for i in range(10)])
+        result = resolve_color_values(series, DEFAULT_PALETTE, is_color_like=_is_hex)
+        assert list(result) == list(DEFAULT_PALETTE[:10])
+
+    def test_extended_sampler_fills_beyond_the_palette(self):
+        calls: dict[str, int] = {}
+
+        def sampler(n: int) -> list[str]:
+            calls["n"] = n
+            return [f"#10000{i}" for i in range(n)]
+
+        series = pd.Series([f"c{i}" for i in range(5)])
+        result = resolve_color_values(
+            series,
+            ["#000001", "#000002"],
+            is_color_like=_is_hex,
+            extended_sampler=sampler,
+        )
+        assert calls["n"] == 3
+        assert list(result)[:2] == ["#000001", "#000002"]
+        assert list(result)[2:] == ["#100000", "#100001", "#100002"]
+
+    def test_without_sampler_the_palette_cycles(self):
+        series = pd.Series([f"c{i}" for i in range(4)])
+        result = resolve_color_values(
+            series, ["#000001", "#000002"], is_color_like=_is_hex
+        )
+        assert list(result) == ["#000001", "#000002", "#000001", "#000002"]
+
 
 
 class TestResolveMarkerValues:

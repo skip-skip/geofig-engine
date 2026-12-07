@@ -9,7 +9,7 @@ module never imports a renderer.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -35,6 +35,66 @@ _ALPHA_RAMP: tuple[float, float] = (0.1, 1.0)
 _VALID_LINESTYLES = frozenset(LINESTYLES) | {"none", " ", ""}
 
 _ARRAY_TYPES = (pd.Series, pd.Index, np.ndarray, list, tuple)
+
+
+def resolve_color_values(
+    color_data: Any,
+    palette: Sequence[str],
+    *,
+    is_color_like: Callable[[Any], bool],
+    extended_sampler: Callable[[int], list[str]] | None = None,
+) -> Any:
+    """Normalize colour input into backend-compatible colour values.
+
+    Rules (identical to the historical matplotlib renderer helper, which now
+    delegates here so both backends agree):
+
+    - ``None`` -> ``None``; a scalar valid colour -> that colour;
+    - an array whose values are all valid colours passes through unchanged;
+    - otherwise unique values map to ``palette`` in first-occurrence order;
+    - when the category count exceeds the palette, ``extended_sampler`` is
+      called with the number of colours still needed and its result is
+      appended. Without a sampler the palette simply cycles.
+
+    ``is_color_like`` and ``extended_sampler`` are backend hooks: matplotlib
+    supplies :func:`matplotlib.colors.is_color_like` and a ``gist_rainbow``
+    sampler, Bokeh a hex/CSS-name predicate and an HSV sampler.
+    """
+    if color_data is None:
+        return None
+    # Scalar colour (the historical path only recognised ``str`` here).
+    if isinstance(color_data, str) and is_color_like(color_data):
+        return color_data
+
+    color_series = pd.Series(color_data)
+    unique_values = list(color_series.dropna().unique())
+    # Already valid colours pass through unchanged.
+    if all(is_color_like(value) for value in unique_values):
+        return color_series
+
+    base_palette = [str(color) for color in palette]
+    n_unique = len(unique_values)
+    if n_unique <= len(base_palette):
+        mapping = {
+            value: base_palette[index]
+            for index, value in enumerate(unique_values)
+        }
+        return color_series.map(mapping)
+
+    colors = list(base_palette)
+    remaining = n_unique - len(base_palette)
+    if extended_sampler is not None:
+        colors.extend(extended_sampler(remaining))
+    else:
+        colors.extend(
+            base_palette[index % len(base_palette)]
+            for index in range(remaining)
+        )
+    mapping = {
+        value: colors[index]
+        for index, value in enumerate(unique_values)
+    }
+    return color_series.map(mapping)
 
 
 def resolve_marker_values(values: Any) -> Any:
@@ -256,6 +316,7 @@ __all__ = [
     "MARKER_STYLES",
     "LINESTYLES",
     "SIZE_RAMP",
+    "resolve_color_values",
     "resolve_marker_values",
     "resolve_style_values",
     "resolve_alpha_values",

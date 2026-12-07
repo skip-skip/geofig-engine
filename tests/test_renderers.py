@@ -2229,3 +2229,90 @@ class TestTriaxisFrame:
         # Local triangle bbox [0, 1] x [0, height] translated by (10, 5).
         assert 9.5 < xlo < 10.0 < xhi
         assert ylo < 5.0 and yhi > 5.0 + height
+
+
+class TestSharedColourResolver:
+    """The matplotlib and Bokeh renderers share one categorical colour rule."""
+
+    @staticmethod
+    def _point_spec() -> FigureSpec:
+        data = pd.DataFrame(
+            {
+                "x": [1, 2, 3, 4],
+                "y": [5, 6, 7, 8],
+                "group": ["A", "A", "B", "B"],
+            }
+        )
+        return FigureSpec(
+            data=data,
+            mappings={},
+            settings={"figsize": (4, 3)},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "color": data["group"],
+                    },
+                )
+            ],
+        )
+
+    def test_matplotlib_categorical_colours_use_the_base_palette(self):
+        from matplotlib.colors import to_hex
+
+        fig = MatplotlibRenderer().render(self._point_spec())
+        facecolors = fig.axes[0].collections[0].get_facecolors()
+        assert [to_hex(colour) for colour in facecolors] == [
+            "#1f77b4",
+            "#1f77b4",
+            "#ff7f0e",
+            "#ff7f0e",
+        ]
+
+    def test_bokeh_resolver_matches_the_first_ten_matplotlib_colours(self):
+        pytest.importorskip("bokeh")
+
+        from matplotlib.colors import to_hex
+
+        from geofig_engine.core.channels import resolve_color_values
+        from geofig_engine.io.markers import DEFAULT_PALETTE
+        from geofig_engine.renderers.bokeh.util import bokeh_is_color_like
+
+        categories = pd.Series([f"c{i}" for i in range(10)])
+        bokeh_colours = list(
+            resolve_color_values(
+                categories,
+                DEFAULT_PALETTE,
+                is_color_like=bokeh_is_color_like,
+            )
+        )
+        assert bokeh_colours == [
+            to_hex(colour) for colour in plt.get_cmap("tab10").colors[:10]
+        ]
+
+    def test_bokeh_extended_sampler_adds_backend_specific_colours(self):
+        pytest.importorskip("bokeh")
+
+        from geofig_engine.core.channels import resolve_color_values
+        from geofig_engine.io.markers import DEFAULT_PALETTE
+        from geofig_engine.renderers.bokeh.util import (
+            bokeh_extended_sampler,
+            bokeh_is_color_like,
+        )
+
+        categories = pd.Series([f"c{i}" for i in range(12)])
+        colours = list(
+            resolve_color_values(
+                categories,
+                DEFAULT_PALETTE,
+                is_color_like=bokeh_is_color_like,
+                extended_sampler=bokeh_extended_sampler,
+            )
+        )
+        assert colours[:10] == list(DEFAULT_PALETTE)
+        assert len(set(colours)) == 12

@@ -794,6 +794,28 @@ class TestBuildTemplateSpecs:
         assert [name for _, name, _ in saved] == ["001.html"]
         assert not list(tmp_path.glob("legend.*"))
 
+    def test_render_template_with_real_bokeh_renderer_and_savedir(self, tmp_path):
+        pytest.importorskip("bokeh")
+
+        frame = make_dataset().dataframe
+        template = bivariate(mapping={"x": "x", "y": "y", "color": "group"})
+
+        figures = engine_api.render_template(
+            frame, template, renderer_name="bokeh"
+        )
+
+        assert len(figures) == 1
+        assert type(figures[0]).__module__.startswith("bokeh")
+        assert hasattr(figures[0], "renderers")
+
+        saved = engine_api.render_template(
+            frame, template, renderer_name="bokeh", savedir=tmp_path
+        )
+        html_path = tmp_path / "001.html"
+        assert len(saved) == 1
+        assert html_path.exists()
+        assert "<html" in html_path.read_text(encoding="utf-8")
+
     @pytest.mark.parametrize("key", ["piper", "stiff"])
     def test_capability_restrictions_come_from_declared_metadata(self, key):
         frame = make_dataset().dataframe
