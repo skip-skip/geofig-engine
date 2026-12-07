@@ -1110,6 +1110,20 @@ class TestContinuousLegendChannels:
             [0.0, 2 / 3, 1.0]
         )
 
+    def test_categorical_alpha_column_samples_the_ramp(self):
+        alpha_series = pd.Series(["low", "mid", "low", "high"], name="grade")
+        groups = extract_legend([self._spec(alpha_series=alpha_series)])
+        assert [g.column for g in groups] == ["alpha: grade"]
+        assert [e.alpha for e in groups[0].entries] == pytest.approx(
+            [0.1, 0.55, 1.0]
+        )
+
+    def test_categorical_alpha_never_forms_a_categorical_group(self):
+        alpha_series = pd.Series(["low", "mid", "low", "high"], name="grade")
+        spec = self._spec(color="column", alpha_series=alpha_series)
+        groups = extract_legend([spec])
+        assert [g.column for g in groups] == ["site"]
+
     def test_width_only_default_emits_scale_block(self):
         spec = self._spec(width="column")
         groups = extract_legend([spec])

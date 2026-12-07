@@ -775,7 +775,7 @@ not warning-policy skips).
 
 ---
 
-## Phase 25 — Alpha channel normalization (shipped in v0.8.4)
+## Phase 25 — Alpha channel normalization (v0.8.4 → v0.8.5)
 
 Visual `alpha` bindings are self-normalizing: any numeric column or constant is
 mapped into `0..1` through `resolve_alpha_values` instead of raising when a
@@ -786,6 +786,17 @@ value clips to the nearest bound, and missing values stay opaque. Renderers and
 legend continuous blocks share the resolver, so plot alphas and
 `alpha: <column>` samples always agree, and percent-style columns need no
 preprocessing. WP: `25_1_alpha_normalization_docs` (shipped in v0.8.4: API
-reference updates across `core`, `renderers`, `templates`, and `engine`). Full
-suite: **2025 passed / 8 skipped** (the 8 skips are optional-dependency gates,
-not warning-policy skips).
+reference updates across `core`, `renderers`, `templates`, and `engine`).
+
+WP `25_2_categorical_alpha_size_ramps` extends the same normalization to
+categorical columns: unique values are ranked in first-occurrence order and
+mapped onto a linear `0.1..1.0` alpha ramp (non-zero start, so the first
+category stays visible), while a new `resolve_size_values` /
+`SIZE_RAMP = (20.0, 200.0)` pair ramps categorical `size` columns onto marker
+areas in points². A single category takes each ramp's maximum, missing values
+keep the channel defaults (`alpha=1.0`, `size=NaN`), numeric input is unchanged,
+and non-numeric constants still raise `ValueError`. `point` and `site_point`
+resolve both channels through the shared helpers; `GeomText`'s font-size `size`
+stays numeric-only. `alpha: <column>` legend blocks sample the resolved ramp.
+Full suite: **2050 passed / 8 skipped** (the 8 skips are optional-dependency
+gates, not warning-policy skips).

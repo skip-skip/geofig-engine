@@ -33,6 +33,7 @@ from geofig_engine import (
 from geofig_engine.core.channels import (
     LINESTYLES,
     MARKER_STYLES,
+    SIZE_RAMP,
     resolve_alpha_values,
     resolve_style_values,
     resolve_width_values,
@@ -822,6 +823,24 @@ class TestTriaxisTemplate:
         assert {entry.marker for entry in accumulator.groups[0].entries} == {
             MARKER_STYLES[0], MARKER_STYLES[1]
         }
+
+    def test_renders_categorical_point_size_and_alpha(self):
+        data = make_triaxis_df().assign(
+            grade=["small", "large", "small"],
+            opacity=["faint", "bold", "faint"],
+        )
+        figures = render_template(
+            data,
+            "triaxis",
+            mapping={"size": "grade", "alpha": "opacity"},
+        )
+        collections = figures[0].axes[0].collections
+        assert sorted(
+            size for collection in collections for size in collection.get_sizes()
+        ) == pytest.approx([SIZE_RAMP[0], SIZE_RAMP[0], SIZE_RAMP[1]])
+        assert sorted(
+            alpha for collection in collections for alpha in collection.get_alpha()
+        ) == pytest.approx([0.1, 0.1, 1.0])
 
     def test_renders_equilateral_triangle(self):
         figures = render_template(make_triaxis_df(), "triaxis")

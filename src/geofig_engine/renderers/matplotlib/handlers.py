@@ -14,6 +14,7 @@ from matplotlib.colors import to_rgba
 from geofig_engine.core.channels import (
     LINESTYLES,
     resolve_alpha_values,
+    resolve_size_values,
     resolve_style_values,
     resolve_width_values,
 )
@@ -305,10 +306,12 @@ def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
     # Resolve marker to per-point marker style strings
     resolved_marker = resolve_marker_series(marker) if marker is not None else None
 
-    # Resolve size to per-point numeric values
+    # Resolve size to per-point marker areas (categorical columns ramp)
     resolved_size = None
     if size is not None:
-        resolved_size = size.values if isinstance(size, pd.Series) else size
+        resolved_size = resolve_size_values(size)
+        if isinstance(resolved_size, pd.Series):
+            resolved_size = resolved_size.to_numpy()
 
     # Resolve alpha to a scalar or a per-point array
     alpha_values = None
@@ -1321,7 +1324,11 @@ def render_site_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -
         # resolvable instead of raising "Invalid RGBA argument: nan".
         resolved_color = resolved_color.fillna(_NEUTRAL_COLOR)
     resolved_marker = resolve_marker_series(shape) if shape is not None else None
-    resolved_size = size.values if isinstance(size, pd.Series) else size
+    resolved_size = None
+    if size is not None:
+        resolved_size = resolve_size_values(size)
+        if isinstance(resolved_size, pd.Series):
+            resolved_size = resolved_size.to_numpy()
     alpha_values = resolve_alpha_values(alpha) if alpha is not None else None
     if isinstance(alpha_values, pd.Series):
         alpha_values = alpha_values.to_numpy()

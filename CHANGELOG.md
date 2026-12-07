@@ -6,6 +6,22 @@ the policy in `ARCHITECTURE.md` `## Versioning`: version authority is
 commit. Deprecations are introduced in MINOR releases and removed **no earlier
 than the next MAJOR** (>= 1.0.0).
 
+## [Unreleased]
+
+### Added
+
+- **Categorical `alpha` and `size` ramps**: a non-numeric `alpha` column no
+  longer raises `ValueError`. Unique values are ranked in first-occurrence order
+  and mapped onto a linear `0.1..1.0` ramp (a single category takes `1.0`,
+  missing values stay opaque). `size` gains a resolver
+  (`resolve_size_values`) with the same ranking rule over the new `SIZE_RAMP`
+  marker-area range `20..200` points² (a single category takes `200`, missing
+  values fall back to the handler default), wired into `point` and
+  `site_point`. Numeric input is unchanged, non-numeric constants still raise,
+  and `GeomText`'s font-size `size` stays numeric-only. Legends and the
+  `alpha: <column>` continuous block share the resolver, so plot alphas and
+  legend samples agree.
+
 ## [v0.8.4] - 2026-12-04
 
 ### Changed

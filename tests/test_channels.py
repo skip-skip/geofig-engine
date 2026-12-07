@@ -9,8 +9,10 @@ import pytest
 from geofig_engine.core.channels import (
     LINESTYLES,
     MARKER_STYLES,
+    SIZE_RAMP,
     resolve_alpha_values,
     resolve_marker_values,
+    resolve_size_values,
     resolve_style_values,
     resolve_width_values,
 )
@@ -124,9 +126,79 @@ class TestResolveAlphaValues:
         result = resolve_alpha_values(pd.Series([10.0, None, 30.0]))
         assert list(result) == pytest.approx([0.0, 1.0, 1.0])
 
-    def test_non_numeric_raises(self):
+    def test_categorical_values_ramp_in_first_occurrence_order(self):
+        result = resolve_alpha_values(pd.Series(["low", "mid", "high"]))
+        assert list(result) == pytest.approx([0.1, 0.55, 1.0])
+
+    def test_reordered_categorical_column_reorders_the_ramp(self):
+        result = resolve_alpha_values(pd.Series(["mid", "low", "high"]))
+        assert list(result) == pytest.approx([0.1, 0.55, 1.0])
+
+    def test_categorical_ramp_repeats_follow_their_category(self):
+        result = resolve_alpha_values(pd.Series(["high", "low", "high", "mid"]))
+        assert list(result) == pytest.approx([0.1, 0.55, 0.1, 1.0])
+
+    def test_single_category_takes_the_ramp_maximum(self):
+        result = resolve_alpha_values(pd.Series(["only", "only"]))
+        assert list(result) == pytest.approx([1.0, 1.0])
+
+    def test_categorical_ramp_keeps_missing_values_opaque(self):
+        result = resolve_alpha_values(pd.Series(["low", None, "high"]))
+        assert list(result) == pytest.approx([0.1, 1.0, 1.0])
+
+    def test_non_numeric_scalar_raises(self):
         with pytest.raises(ValueError, match="alpha"):
-            resolve_alpha_values(pd.Series(["opaque"]))
+            resolve_alpha_values("opaque")
+
+
+class TestResolveSizeValues:
+    def test_none_passes_through(self):
+        assert resolve_size_values(None) is None
+
+    def test_scalar_passes_through(self):
+        assert resolve_size_values(30) == pytest.approx(30.0)
+
+    def test_scalar_nan_is_left_to_caller(self):
+        assert math.isnan(resolve_size_values(float("nan")))
+
+    def test_series_numeric_passes_through(self):
+        result = resolve_size_values(pd.Series([10.0, 20.0, 30.0]))
+        assert list(result) == [10.0, 20.0, 30.0]
+
+    def test_series_missing_values_stay_nan(self):
+        result = resolve_size_values(pd.Series([10.0, None]))
+        assert result.iloc[0] == 10.0
+        assert pd.isna(result.iloc[1])
+
+    def test_categorical_values_ramp_in_first_occurrence_order(self):
+        result = resolve_size_values(pd.Series(["small", "large"]))
+        assert list(result) == list(SIZE_RAMP)
+
+    def test_reordered_categorical_column_reorders_the_ramp(self):
+        result = resolve_size_values(pd.Series(["large", "small"]))
+        assert list(result) == list(SIZE_RAMP)
+
+    def test_single_category_takes_the_ramp_maximum(self):
+        result = resolve_size_values(pd.Series(["only", "only"]))
+        assert list(result) == [SIZE_RAMP[1], SIZE_RAMP[1]]
+
+    def test_categorical_ramp_keeps_missing_values_nan(self):
+        result = resolve_size_values(pd.Series(["small", None, "large"]))
+        assert result.iloc[0] == SIZE_RAMP[0]
+        assert pd.isna(result.iloc[1])
+        assert result.iloc[2] == SIZE_RAMP[1]
+
+    def test_negative_series_raises(self):
+        with pytest.raises(ValueError, match="non-negative"):
+            resolve_size_values(pd.Series([1.0, -2.0]))
+
+    def test_negative_scalar_raises(self):
+        with pytest.raises(ValueError, match="non-negative"):
+            resolve_size_values(-1.0)
+
+    def test_non_numeric_scalar_raises(self):
+        with pytest.raises(ValueError, match="size"):
+            resolve_size_values("big")
 
 
 class TestResolveWidthValues:

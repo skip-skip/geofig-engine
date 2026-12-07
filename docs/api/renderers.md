@@ -93,23 +93,26 @@ figures[0].show()   # render_template returns list[Figure] (no specs/legend)
 
 ## Column-bound channels
 
-`alpha` (number), `width` (number), and `style` (category) accept either a
-constant or a mapped column. Validation comes from the shared resolvers in
+`alpha` (number), `width` (number), `size` (marker area, point layers), and
+`style` (category) accept either a constant or a mapped column. Validation comes
+from the shared resolvers in
 [`geofig_engine.core.channels`](core.md#visual-channel-resolvers), so the plot
 and the legend agree on resolved values. Out-of-range `alpha` input is
 min-max normalized to `0..1` (a constant clips to the nearest bound), so a
-percent-style column needs no preprocessing:
+percent-style column needs no preprocessing. A non-numeric `alpha` or `size`
+column is ranked in first-occurrence order and mapped onto a linear ramp
+(`alpha` `0.1..1.0`, `size` `SIZE_RAMP` `20..200` points²):
 
-| Geom | `alpha` | `width` | `style` |
-| --- | --- | --- | --- |
-| `point` / `site_point` | per-point scatter array | — | — |
-| `bar` | per-patch `set_alpha` (incl. `stack` / `fill`) | per-bar width array | — |
-| `box` | per-box patch alpha | per-box width, replacing `geom.box_width` for that box (dodge scaling kept) | per-box box/median/whisker/cap linestyles |
-| `violin` | per-body alpha | — | — |
-| `area` / `ribbon` | per-vertex `fill_between` alpha array | — | — |
-| `line` / `step_line` | per-segment via `LineCollection` | per-segment via `LineCollection` | per-segment linestyle via `LineCollection` |
-| `text` | per-text | — | — |
-| `polygon`, `boundary`, `hspan`, `vspan`, `rect`, `errorbar`, `abline`, `function_line` | constant only | constant only | constant only |
+| Geom | `alpha` | `width` | `size` | `style` |
+| --- | --- | --- | --- | --- |
+| `point` / `site_point` | per-point scatter array | — | per-point marker-area array | — |
+| `bar` | per-patch `set_alpha` (incl. `stack` / `fill`) | per-bar width array | — | — |
+| `box` | per-box patch alpha | per-box width, replacing `geom.box_width` for that box (dodge scaling kept) | — | per-box box/median/whisker/cap linestyles |
+| `violin` | per-body alpha | — | — | — |
+| `area` / `ribbon` | per-vertex `fill_between` alpha array | — | — | — |
+| `line` / `step_line` | per-segment via `LineCollection` | per-segment via `LineCollection` | — | per-segment linestyle via `LineCollection` |
+| `text` | per-text | — | numeric font size only (no ramp) | — |
+| `polygon`, `boundary`, `hspan`, `vspan`, `rect`, `errorbar`, `abline`, `function_line` | constant only | constant only | — | constant only |
 
 Notes:
 
@@ -120,6 +123,10 @@ Notes:
   touching `NaN` are skipped. `step_line` expands its step vertices first and
   polar coordinates transform the vertices before segment construction.
 - A per-box value is the first non-NA row of that box's subset.
+- `size` is a marker area in points² on the point geoms: numeric values pass
+  through, a categorical column ramps onto `20..200`, a single category takes
+  `200`, and a missing value falls back to the handler default. It is not a
+  selectable legend channel (`ValueError`).
 - Single-artist geoms raise a precise `ValueError` when a bound channel varies
   per row, e.g. `'alpha' cannot vary per row for GeomPolygon; supply a constant
   (e.g. 0.5) or use a geom that supports per-element alpha`.
@@ -128,8 +135,8 @@ Notes:
   binds `width` on the box layer while the point layer ignores it).
 - Invalid constants raise the same errors: `style` must be a matplotlib
   linestyle (`core.channels.LINESTYLES` plus `"none"` / `" "`), `alpha` must be
-  numeric (out-of-range values normalize to `0..1`), and `width` must be
-  non-negative.
+  numeric (out-of-range values normalize to `0..1`), `size` must be a
+  non-negative number, and `width` must be non-negative.
 
 ---
 
@@ -164,11 +171,13 @@ injects its colour resolver.
 group. A column-bound `alpha` / `width` also produces a continuous scale block
 keyed `"alpha: <column>"` / `"width: <column>"` with up to three entries
 (min, middle, max). `alpha` samples come from `resolve_alpha_values`, so an
-out-of-range column is normalized before sampling and the block matches the
-rendered alphas. Blocks appear when the channel is explicitly selected or by
-default only when the spec has no categorical group; constants never trigger a
-fallback block, and an explicitly empty selection stays empty. `shape` acts as
-`marker` for geoms that declare it (`GeomSitePoint`).
+out-of-range column is normalized to `0..1` and a categorical column is sampled
+from its first-occurrence `0.1..1.0` ramp before sampling; either way the block
+matches the rendered alphas. `size` is not selectable and raises `ValueError`.
+Blocks appear when the channel is explicitly selected or by default only when
+the spec has no categorical group; constants never trigger a fallback block,
+and an explicitly empty selection stays empty. `shape` acts as `marker` for
+geoms that declare it (`GeomSitePoint`).
 
 Explicit API arguments (`LegendAccumulator(channels=...)`,
 `extract_legend(..., channels=...)`, `specs_to_dashboard_dict(legend=...)`)

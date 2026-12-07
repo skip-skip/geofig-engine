@@ -7,7 +7,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import pytest
 
-from geofig_engine.core.channels import resolve_alpha_values, resolve_style_values, resolve_width_values
+from geofig_engine.core.channels import SIZE_RAMP, resolve_alpha_values, resolve_style_values, resolve_width_values
 from geofig_engine.core.coord import CoordCartesian, CoordFlipped, CoordFixed, CoordGeo, CoordPolar, CoordTriaxis
 from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
 from geofig_engine.core.geom import Geom, GeomAbline, GeomArea, GeomBar, GeomBoundary, GeomBox, GeomErrorbar, GeomFunctionLine, GeomHSpan, GeomImageInset, GeomLabel, GeomLine, GeomPoint, GeomPolygon, GeomRect, GeomRibbon, GeomSitePoint, GeomStepLine, GeomText, GeomViolin, GeomVSpan
@@ -800,6 +800,99 @@ class TestColumnBoundChannels:
         try:
             collection = fig.axes[0].collections[0]
             assert list(collection.get_alpha()) == pytest.approx(alpha.tolist())
+        finally:
+            plt.close(fig)
+
+    def test_point_categorical_alpha_column_is_ramped(self):
+        alpha = pd.Series(["low", "mid", "high"])
+        fig = self._render(
+            GeomPoint(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 4.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx([0.1, 0.55, 1.0])
+        finally:
+            plt.close(fig)
+
+    def test_site_point_categorical_alpha_column_is_ramped(self):
+        alpha = pd.Series(["faint", "bold"])
+        fig = self._render(
+            GeomSitePoint(group="site"),
+            {
+                "x": pd.Series([1.0, 2.0]),
+                "y": pd.Series([3.0, 4.0]),
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_alpha()) == pytest.approx([0.1, 1.0])
+        finally:
+            plt.close(fig)
+
+    def test_point_categorical_size_column_is_ramped(self):
+        size = pd.Series(["small", "large", "small"])
+        fig = self._render(
+            GeomPoint(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 4.0]),
+                "size": size,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_sizes()) == pytest.approx(
+                [SIZE_RAMP[0], SIZE_RAMP[1], SIZE_RAMP[0]]
+            )
+        finally:
+            plt.close(fig)
+
+    def test_point_categorical_size_follows_the_marker_groups(self):
+        marker = pd.Series(["well", "spring", "well"])
+        size = pd.Series(["small", "large", "small"])
+        fig = self._render(
+            GeomPoint(),
+            {
+                "x": pd.Series([1.0, 2.0, 3.0]),
+                "y": pd.Series([2.0, 3.0, 4.0]),
+                "marker": marker,
+                "size": size,
+            },
+        )
+        try:
+            collections = fig.axes[0].collections
+            assert len(collections) == 2
+            assert list(collections[0].get_sizes()) == pytest.approx(
+                [SIZE_RAMP[0], SIZE_RAMP[0]]
+            )
+            assert list(collections[1].get_sizes()) == pytest.approx(
+                [SIZE_RAMP[1]]
+            )
+        finally:
+            plt.close(fig)
+
+    def test_site_point_categorical_size_and_alpha_are_ramped(self):
+        size = pd.Series(["small", "large"])
+        alpha = pd.Series(["faint", "bold"])
+        fig = self._render(
+            GeomSitePoint(group="site"),
+            {
+                "x": pd.Series([1.0, 2.0]),
+                "y": pd.Series([3.0, 4.0]),
+                "size": size,
+                "alpha": alpha,
+            },
+        )
+        try:
+            collection = fig.axes[0].collections[0]
+            assert list(collection.get_sizes()) == pytest.approx(list(SIZE_RAMP))
+            assert list(collection.get_alpha()) == pytest.approx([0.1, 1.0])
         finally:
             plt.close(fig)
 

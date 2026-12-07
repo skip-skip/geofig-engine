@@ -398,8 +398,10 @@ required or optional; it is available for generic triaxis geoms and coords.
   the geoms above. Whether a binding is honoured per element or only as a
   constant is a handler detail; see
   [renderers.md](renderers.md#column-bound-channels) for the per-geom matrix.
-  Out-of-range `alpha` bindings are normalized to `0..1` (see the
-  [visual channel resolvers](#visual-channel-resolvers)).
+  Out-of-range numeric `alpha` bindings are normalized to `0..1`, and a
+  non-numeric `alpha` / `size` column is ranked in first-occurrence order onto
+  a linear ramp (`alpha` `0.1..1.0`, `size` `SIZE_RAMP` `20..200` points²) — see
+  the [visual channel resolvers](#visual-channel-resolvers).
 
 ---
 
@@ -870,7 +872,8 @@ ascending order and are keyed `"alpha: <column>"` / `"width: <column>"`;
 constant values never emit a fallback block. An explicitly empty selection
 returns `[]`. `alpha` samples are read after
 [`resolve_alpha_values`](#visual-channel-resolvers), so an out-of-range column
-is normalized to `0..1` before sampling and the block always matches the
+is normalized to `0..1` and a categorical column is sampled from its
+first-occurrence ramp before sampling; either way the block always matches the
 rendered alphas.
 
 `resolve_color` is injected by the consumer (matplotlib palette rules for the
@@ -886,11 +889,13 @@ selection governs its children.
 | --- | --- |
 | `resolve_marker_values(values)` | `None` / a `str` pass through; a single valid glyph passes through; otherwise unique values map to `MARKER_STYLES` in first-occurrence order (cycling). |
 | `resolve_style_values(values)` | Same rule against `LINESTYLES` (`"-"`, `"--"`, `"-."`, `":"`). |
-| `resolve_alpha_values(values)` | Coerces to float; values already inside `0..1` pass through, anything else is min-max scaled across the finite values (minimum → `0.0`, maximum → `1.0`), a constant out-of-range value clips to the nearest bound, and missing values become `1.0` (opaque). Non-numeric input raises `ValueError`. |
+| `resolve_alpha_values(values)` | Coerces to float; values already inside `0..1` pass through, anything else is min-max scaled across the finite values (minimum → `0.0`, maximum → `1.0`), a constant out-of-range value clips to the nearest bound, and missing values become `1.0` (opaque). A non-numeric column is ranked in first-occurrence order and mapped onto a linear `0.1..1.0` ramp (a single category takes `1.0`, missing values stay `1.0`). A non-numeric constant raises `ValueError`. |
 | `resolve_width_values(values)` | Coerces to float, validates `>= 0`, leaves missing values as `NaN` for the caller's default. |
+| `resolve_size_values(values, ramp=SIZE_RAMP)` | Coerces numeric input to float marker areas (missing stays `NaN`, negative raises `ValueError`). A non-numeric column is ranked in first-occurrence order and mapped onto `ramp` (a single category takes the ramp maximum, missing stays `NaN`). A non-numeric constant raises `ValueError`. |
 
-`MARKER_STYLES` and `LINESTYLES` live here too, so plot handlers and legends
-share one glyph table.
+`MARKER_STYLES`, `LINESTYLES`, and `SIZE_RAMP` (`(20.0, 200.0)` marker-area
+points²) live here too, so plot handlers and legends share one glyph table and
+one numeric range.
 
 ---
 

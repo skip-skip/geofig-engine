@@ -519,9 +519,16 @@ side-effect-free. Notable declarations:
 - Column-bound `alpha` accepts any numeric scale: values already inside `0..1`
   pass through, anything else is min-max scaled across the layer's finite
   values (minimum → fully transparent, maximum → opaque), and constants
-  outside the range clip to the nearest bound. Missing values stay opaque.
-  The legend's continuous `alpha: <column>` blocks use the same normalized
-  values.
+  outside the range clip to the nearest bound. Missing values stay opaque. A
+  non-numeric `alpha` column is ranked in first-occurrence order onto a linear
+  `0.1..1.0` ramp. The legend's continuous `alpha: <column>` blocks use the same
+  normalized/ramped values, so the block matches the rendered alphas.
+- A non-numeric `size` column on a point layer (`triaxis`,
+  `boxplot_with_points`, `site_map`, `particle_overlay`) is ranked in
+  first-occurrence order onto the `SIZE_RAMP` marker-area range `20..200`
+  points²; a single category takes `200` and missing values fall back to the
+  handler default. Numeric `size` values pass through unchanged and remain
+  non-selectable in legends.
 - `piper` exposes required data columns plus visual mapping fields
   (`color`, `marker`, `size`, `alpha`) with `recipe="template"`; `stiff` now
   also reports `recipe="template"`, `complete=true`, and `data.row_count =
