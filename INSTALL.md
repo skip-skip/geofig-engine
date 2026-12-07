@@ -122,7 +122,7 @@ From a source checkout with the `dev` extra:
 PYTHONPATH=src pytest
 ```
 
-Expected baseline for v0.8.5: **2050 passed, 8 skipped**. The
+Expected baseline for v0.8.5: **2076 passed, 8 skipped**. The
 skips are optional-dependency gates, not warning-policy skips.
 
 Smoke test in any environment:

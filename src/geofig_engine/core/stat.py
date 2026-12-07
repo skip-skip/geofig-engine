@@ -205,6 +205,209 @@ class StatSum(Stat):
 
 
 @dataclass(frozen=True)
+class StatPie(Stat):
+    """Derive genuine-radius polar slices from a theta column.
+
+    Each slice is one unique combination of the categorical ``theta`` column
+    (when present) and the ``groups`` columns, in first-occurrence order. A
+    slice's angular width is ``2π · S_i / Σ S`` where ``S_i`` is the summed
+    theta (numeric) or the non-null row count (categorical); ``x`` is the
+    derived width midpoint and ``y`` is the radius sampled for the slice.
+
+    Radius aggregation uses the theta-weighted mean of the non-null radius
+    values, falling back to the plain mean for categorical theta or a zero
+    theta total, and to ``1.0`` when a slice has no radius data. ``show_name``
+    / ``show_count`` / ``show_percent`` compose the slice label.
+    """
+
+    theta: str | None = None
+    radius: str | None = None
+    groups: tuple[str, ...] = ()
+    sort: bool = False
+    show_percent: bool = False
+    show_count: bool = False
+    show_name: bool = True
+
+    def __init__(
+        self,
+        theta: str | None = None,
+        radius: str | None = None,
+        groups: tuple[str, ...] | list[str] = (),
+        sort: bool = False,
+        show_percent: bool = False,
+        show_count: bool = False,
+        show_name: bool = True,
+    ) -> None:
+        group_tuple = tuple(groups) if groups else ()
+        object.__setattr__(self, "theta", theta)
+        object.__setattr__(self, "radius", radius)
+        object.__setattr__(self, "groups", group_tuple)
+        object.__setattr__(self, "sort", sort)
+        object.__setattr__(self, "show_percent", show_percent)
+        object.__setattr__(self, "show_count", show_count)
+        object.__setattr__(self, "show_name", show_name)
+        super().__init__(
+            name="pie",
+            params={
+                "theta": theta,
+                "radius": radius,
+                "groups": list(group_tuple),
+                "sort": sort,
+                "show_percent": show_percent,
+                "show_count": show_count,
+                "show_name": show_name,
+            },
+        )
+
+    def compute(self, data: pd.DataFrame) -> pd.DataFrame:
+        theta_col = self.params.get("theta")
+        if theta_col is None or theta_col not in data.columns:
+            raise ValueError(
+                f"StatPie theta column {theta_col!r} is missing from the data"
+            )
+        radius_col = self.params.get("radius")
+        if radius_col is not None and radius_col not in data.columns:
+            raise ValueError(
+                f"StatPie radius column {radius_col!r} is missing from the data"
+            )
+        groups = tuple(self.params.get("groups") or ())
+
+        theta_series = data[theta_col]
+        numeric_theta = pd.api.types.is_numeric_dtype(theta_series)
+        if numeric_theta:
+            theta_vals = theta_series.astype(float)
+            non_null = theta_vals.dropna()
+            if not np.isfinite(non_null.to_numpy(dtype=float)).all():
+                raise ValueError("StatPie theta values must be finite")
+            if (non_null < 0).any():
+                raise ValueError("StatPie theta values must be non-negative")
+            row_weight = theta_vals
+        else:
+            row_weight = theta_series.notna().astype(float)
+        row_count = theta_series.notna().astype(float)
+
+        key_cols: list[str] = []
+        if not numeric_theta:
+            key_cols.append(theta_col)
+        for group in groups:
+            if group not in key_cols:
+                key_cols.append(group)
+
+        reserved = {"x", "y", "width", "label"}
+        collisions = [column for column in key_cols if column in reserved]
+        if collisions:
+            raise ValueError(
+                f"StatPie grouping column(s) {collisions} collide with the "
+                "stat's x/y/width/label outputs; rename the source column"
+            )
+
+        if radius_col is not None:
+            radius_vals = pd.to_numeric(data[radius_col], errors="coerce")
+        else:
+            radius_vals = pd.Series(np.nan, index=data.index)
+
+        work = pd.DataFrame(
+            {
+                "__weight": row_weight,
+                "__count": row_count,
+                "__radius": radius_vals,
+            },
+            index=data.index,
+        )
+        for column in key_cols:
+            work[column] = data[column]
+
+        if key_cols:
+            work = work.dropna(subset=key_cols)
+            keys = work[key_cols].drop_duplicates()
+        else:
+            keys = pd.DataFrame([{}], index=[0])
+
+        records: list[dict[str, Any]] = []
+        for _, key_row in keys.iterrows():
+            if key_cols:
+                mask = np.ones(len(work), dtype=bool)
+                for column in key_cols:
+                    mask &= (work[column].to_numpy() == key_row[column])
+                sub = work[mask]
+                key_values = tuple(key_row[column] for column in key_cols)
+            else:
+                sub = work
+                key_values = ()
+
+            weight = float(sub["__weight"].sum())
+            count = float(sub["__count"].sum())
+
+            radius_mask = sub["__radius"].notna()
+            if radius_mask.any():
+                radius_values = sub.loc[radius_mask, "__radius"]
+                weights = sub.loc[radius_mask, "__weight"]
+                denominator = float(weights.sum())
+                if denominator > 0:
+                    radius = float(
+                        (weights * radius_values).sum() / denominator
+                    )
+                else:
+                    radius = float(radius_values.mean())
+            else:
+                radius = 1.0
+
+            records.append(
+                {
+                    "key": key_values,
+                    "name": " / ".join(str(value) for value in key_values),
+                    "weight": weight,
+                    "count": count,
+                    "radius": radius,
+                }
+            )
+
+        total = sum(record["weight"] for record in records)
+        if not total > 0:
+            raise ValueError(
+                "StatPie requires a positive theta total (sum or count)"
+            )
+
+        for record in records:
+            record["width"] = 2 * np.pi * record["weight"] / total
+        if self.params.get("sort", False):
+            records.sort(key=lambda record: record["weight"], reverse=True)
+
+        show_pct = self.params.get("show_percent", False)
+        show_cnt = self.params.get("show_count", False)
+        show_nm = self.params.get("show_name", True)
+
+        start = 0.0
+        xs: list[float] = []
+        ys: list[float] = []
+        widths: list[float] = []
+        labels: list[str] = []
+        for record in records:
+            width = record["width"]
+            xs.append(start + width / 2)
+            ys.append(record["radius"])
+            widths.append(width)
+            start += width
+
+            parts: list[str] = []
+            if show_nm and record["name"]:
+                parts.append(record["name"])
+            if show_cnt:
+                parts.append(f"n={int(record['count'])}")
+            if show_pct:
+                pct = record["weight"] / total * 100
+                parts.append(f"{pct:.1f}%")
+            labels.append("\n".join(parts))
+
+        result = pd.DataFrame(
+            {"x": xs, "y": ys, "width": widths, "label": labels}
+        )
+        for index, column in enumerate(key_cols):
+            result[column] = [record["key"][index] for record in records]
+        return result
+
+
+@dataclass(frozen=True)
 class StatPieLabels(Stat):
     column: str | None = None
     group: str | None = None

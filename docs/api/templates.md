@@ -119,8 +119,9 @@ exception, used only when a template deliberately scopes identical keys.
 
 Audit rule: declare a channel only when the builder/stat actually forwards it.
 A `Geom` optional channel is not sufficient evidence — `histogram`'s `width` is
-the stat's bin width, `pie`'s `width`/`color`/`label` are stat outputs, and the
-`bar`/`box` `label` channel is not consumed by the handlers.
+the stat's bin width, `pie`'s `x`/`y`/`width`/`label` are stat outputs (with
+`x`/`theta` and `y`/`r` user-facing inputs), and the `bar`/`box` `label`
+channel is not consumed by the handlers.
 
 `mapping.allow_additional` is **reserved/informational**: unknown keys are
 rejected for every described template even when it is `True`, because the
@@ -148,7 +149,7 @@ be passed as `**kwargs` instead of flat `settings` entries. Renderer settings
 | Builder | Effective template parameters | Flat `settings` keys | Default settings |
 | --- | --- | --- | --- |
 | `histogram_builder` | `bins=10`, `density=False`, `cumulative=False`, `scales=None` | `bins`, `density`, `cumulative` | `{"figsize": (10, 6), "xscale": "linear", "yscale": "linear", "grid": True}` |
-| `pie_builder` | `show_percent=False`, `show_count=False`, `show_name=True` | `show_percent`, `show_count`, `show_name` | `{"figsize": (8, 8), "grid": False, "polar_tick_labels": True, ...}` |
+| `pie_builder` | `show_percent=False`, `show_count=False`, `show_name=True`, `sort=False` | `show_percent`, `show_count`, `show_name`, `sort` | `{"figsize": (8, 8), "grid": False, "polar_tick_labels": True, ...}` |
 | `radar_builder` | `fill=True`, `fill_alpha=0.7`, `shared_axes=True` | `fill`, `fill_alpha`, `shared_axes` | `{"figsize": (8, 8), "grid": True, "polar_tick_labels": True, ...}` |
 | `timeseries_builder` | `scales=None` | — | `{"figsize": (10, 6), "time_format": "%Y-%m-%d", "grid": True, ...}` |
 | `isotope_builder` | `scales=None`, `functions=None`, `auto_filter=True` | `functions`, `auto_filter` | `{"figsize": (10, 6), "grid": True, ...}` |
@@ -288,16 +289,36 @@ Bar histogram (`GeomBar` + `StatBin` on `mapping["x"]`).
 
 ### `pie(mapping=None, show_percent=False, show_count=False, show_name=True)`
 
-Pie template (`GeomBar` + `StatSum`, `coord=CoordPolar(theta="x")`).
+Pie template (`GeomBar` + `StatPie`, `coord=CoordPolar(theta="x")`). The mapped
+`theta` column controls the slice angles and the optional `r`/`y` column is the
+genuine polar radius.
 
 | Param | Type | Description |
 | --- | --- | --- |
-| `mapping` | `dict[str, SourceType] \| None` | Must include `x` (category) and `y` (value). |
+| `mapping` | `dict[str, SourceType] \| None` | Must include `x` (or the `theta` proxy); may include optional `y` (or the `r` proxy), `color`, and `alpha`. |
 | `show_percent` | `bool` | Append `NN.N%` to slice labels. |
 | `show_count` | `bool` | Append `n=N` to slice labels. |
-| `show_name` | `bool` | Include the category name in slice labels. |
+| `show_name` | `bool` | Include the key text in slice labels. |
 
-**Raises:** `ValueError` if `x` or `y` is missing from `mapping`.
+**Slice semantics.** One slice is emitted per unique combination of the
+categorical `theta` column (when categorical) and each column-bound `color`/
+`alpha` source, in first-occurrence order. A slice's weight is the summed
+numeric theta (or the non-null row count for categorical theta); its angular
+width is `2π · S_i / Σ S`, its center is the width midpoint, and its radius is
+the theta-weighted mean of the non-null `r` values (plain mean for categorical
+theta or a zero theta total, `1.0` when no radius is supplied). The rendered
+area `½ · r² · w` is the Riemann midpoint approximation of `∫ ½ r(θ)² dθ`.
+`sort=True` (flat setting / builder keyword) reorders slices by weight descending.
+
+**Visual channels.** `color` and `alpha` accept a column (which also forms the
+slice key) or a constant (decoration only). With no `color` mapping, slices keep
+the palette-per-slice `color="label"` behaviour. `width` is the derived angular
+width and is not user-mappable.
+
+**Raises:** `ValueError` if `x`/`theta` is missing from `mapping`, a numeric
+theta value is negative or non-finite, the theta total is not positive, or a
+grouping column is named `x`/`y`/`width`/`label` (it would collide with a stat
+output).
 
 **Defaults:** `{"figsize": (8, 8), "xscale": "linear", "yscale": "linear", "grid": False, "hide_spine": True, "hide_angular_ticks": True, "hide_radial_labels": True, "hide_radial_ticks": True, "polar_tick_labels": True, "xlabel": "", "ylabel": ""}`.
 
@@ -507,9 +528,10 @@ side-effect-free. Notable declarations:
   channels `color`, `marker`, `size`, and `alpha` (qualified keys `point.*`).
 - `histogram` exposes only `x`, `color`, and `alpha`; bin-derived `y`/`width`
   channels are deliberately hidden.
-- `pie` exposes its required category/value channels only, with `theta` as a
-  proxy for `x` and `r` as a proxy for `y`. `radar` adds the line channels
-  `style`, `width`, and `alpha` on layer `line`. These are accepted by
+- `pie` exposes required `x` (theta, proxy `theta`) and optional `y` (radius,
+  proxy `r`) plus the `color` and `alpha` column-or-constant channels; it keeps
+  `allow_additional=False`. `radar` adds the line channels `style`, `width`,
+  and `alpha` on layer `line`. These are accepted by
   `mapping={"theta": ..., "r": ...}` and normalized to `x` / `y` before the
   builder runs.
 - `site_map` exposes point `marker` (proxy `shape`, translated to the site-point

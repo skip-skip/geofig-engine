@@ -22,6 +22,24 @@ than the next MAJOR** (>= 1.0.0).
   `alpha: <column>` continuous block share the resolver, so plot alphas and
   legend samples agree.
 
+### Changed
+
+- **Breaking: `pie` uses a genuine polar radius** (Phase 25.3). The `pie`
+  template now builds a new `StatPie` (`name="pie"`) instead of `StatSum`: the
+  mapped `theta`/`x` column drives slice angles (`w_i = 2π · S_i / Σ S`, with
+  `S_i` the summed numeric theta or the non-null row count for categorical
+  theta) and the optional `r`/`y` column is the real polar radius (default
+  `1.0`). Slices are keyed by the categorical `theta` plus each column-bound
+  `color`/`alpha` source in legend precedence order, and each radius is the
+  theta-weighted mean of its non-null values (plain mean for categorical theta
+  or a zero theta total). The rendered wedge area `½ · r² · w` is a midpoint
+  Riemann approximation of `∫ ½ r(θ)² dθ`. `y` is now optional, `color` and
+  `alpha` are `column_or_value` mappings, and the `Radius (r)` metadata is
+  accurate. `StatSum` is unchanged so previously serialized specs keep their
+  behavior; `radar`, `StatPieLabels`, and the legend channel model are
+  untouched. No new template key and no opt-in setting — `pie` changes in
+  place.
+
 ## [v0.8.4] - 2026-12-04
 
 ### Changed

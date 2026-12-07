@@ -31,7 +31,7 @@ from geofig_engine.templates.histogram import HISTOGRAM_DEFAULTS
 from geofig_engine.core.geom import GeomPoint, GeomLine, GeomFunctionLine, GeomBar, GeomArea, GeomText
 from geofig_engine.core.layer import Layer
 from geofig_engine.core.coord import CoordPolar
-from geofig_engine.core.stat import StatIdentity, StatSum, StatRadar
+from geofig_engine.core.stat import StatIdentity, StatSum, StatRadar, StatPie
 from geofig_engine.core.scale import ScaleContinuous, ScaleOrdinal
 from geofig_engine.core.stat import StatIdentity
 
@@ -149,22 +149,48 @@ class TestIsotopeFactory:
 
 
 class TestPieTemplate:
-    def test_requires_x_and_y(self):
-        with pytest.raises(ValueError, match="requires 'x'"):
-            pie(mapping={"x": "cat"})
+    def test_requires_x(self):
         with pytest.raises(ValueError, match="requires 'x'"):
             pie(mapping={"y": "val"})
+
+    def test_radius_is_optional(self):
+        t = pie(mapping={"x": "cat"})
+        assert isinstance(t.layers[0].stat, StatPie)
+        assert t.layers[0].stat.radius is None
 
     def test_layers_include_bar(self):
         t = pie(mapping={"x": "cat", "y": "val"})
         assert len(t.layers) == 1
         assert isinstance(t.layers[0].geom, GeomBar)
-        assert isinstance(t.layers[0].stat, StatSum)
+        assert isinstance(t.layers[0].stat, StatPie)
 
     def test_bar_layer_has_label_in_mapping(self):
         t = pie(mapping={"x": "cat", "y": "val"})
         assert "label" in t.layers[0].mapping
         assert t.layers[0].mapping["label"] == "label"
+        assert t.layers[0].mapping["width"] == "width"
+        assert t.layers[0].mapping["y"] == "y"
+
+    def test_color_defaults_to_label_and_column_binds_group(self):
+        default = pie(mapping={"x": "cat", "y": "val"})
+        assert default.layers[0].mapping["color"] == "label"
+        assert default.layers[0].stat.groups == ()
+
+        grouped = pie(mapping={"x": "cat", "y": "val", "color": "grade"})
+        assert grouped.layers[0].mapping["color"] == "grade"
+        assert grouped.layers[0].stat.groups == ("grade",)
+
+    def test_alpha_column_binds_group_in_precedence_order(self):
+        t = pie(
+            mapping={
+                "x": "cat",
+                "y": "val",
+                "alpha": "opacity",
+                "color": "grade",
+            }
+        )
+        assert t.layers[0].mapping["alpha"] == "opacity"
+        assert t.layers[0].stat.groups == ("grade", "opacity")
 
     def test_coord_is_polar(self):
         t = pie(mapping={"x": "cat", "y": "val"})

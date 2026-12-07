@@ -69,6 +69,7 @@ from geofig_engine.core.stat import (
     StatFn,
     StatIdentity,
     StatIonFractions,
+    StatPie,
     StatPieLabels,
     StatRadar,
     StatSmooth,
@@ -444,6 +445,16 @@ def stat_from_dict(data: dict) -> Stat:
         return StatSmooth(**params)
     elif name == "sum":
         return StatSum(**params)
+    elif name == "pie":
+        return StatPie(
+            theta=params.get("theta"),
+            radius=params.get("radius"),
+            groups=tuple(params.get("groups", ())),
+            sort=params.get("sort", False),
+            show_percent=params.get("show_percent", False),
+            show_count=params.get("show_count", False),
+            show_name=params.get("show_name", True),
+        )
     elif name == "pie_labels":
         return StatPieLabels(**params)
     elif name == "radar":

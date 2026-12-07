@@ -42,6 +42,7 @@ from geofig_engine.core.stat import (
     StatCount,
     StatSmooth,
     StatSum,
+    StatPie,
     StatPieLabels,
     StatRadar,
     StatStiffVertices,
@@ -347,6 +348,23 @@ class TestStatSerialize:
         restored = stat_from_dict(d)
         assert type(restored) is StatSum
         assert restored.params["group"] == "cat"
+
+    def test_stat_pie_roundtrip(self):
+        g = StatPie(
+            theta="val",
+            radius="r",
+            groups=("grade", "opacity"),
+            sort=True,
+            show_percent=True,
+            show_count=True,
+            show_name=False,
+        )
+        d = stat_to_dict(g)
+        assert d["type"] == "pie"
+        restored = stat_from_dict(d)
+        assert type(restored) is StatPie
+        assert restored.params == g.params
+        assert restored.groups == ("grade", "opacity")
 
     def test_stat_pie_labels_roundtrip(self):
         g = StatPieLabels(column="val", group="cat", show_percent=False, label_distance=1.5)

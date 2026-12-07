@@ -165,6 +165,21 @@ class TestMappingProxies:
             assert payload["template"]["complete"] is True
             json.dumps(payload, allow_nan=False)
 
+    def test_pie_declares_theta_radius_and_visual_channels(self):
+        payload = describe_template("pie")
+        descriptor = payload["template"]
+        assert descriptor["mapping"]["allow_additional"] is False
+        fields = _fields("pie")
+        assert fields["x"]["required"] is True
+        assert fields["x"]["default"] == "x"
+        assert fields["x"]["proxies"] == ["theta"]
+        assert fields["x"]["accepted_types"] == ["number", "category"]
+        assert fields["y"]["required"] is False
+        assert fields["y"]["default"] is None
+        assert fields["y"]["proxies"] == ["r"]
+        assert fields["color"]["binding"] == "column_or_value"
+        assert fields["alpha"]["binding"] == "column_or_value"
+
     def test_exact_proxy_catalog(self):
         for descriptor in describe_templates()["templates"]:
             fields = {

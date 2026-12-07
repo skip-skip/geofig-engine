@@ -418,6 +418,7 @@ implement `compute(data: pd.DataFrame) -> pd.DataFrame`.
 | `StatCount` | `count` | `()` | Passthrough (placeholder). |
 | `StatSmooth` | `smooth` | `(method="loess", span=0.75, degree=2)` | Passthrough (smoothing not yet wired). |
 | `StatSum` | `sum` | `(column=None, group=None, sort=True, show_percent=False, show_count=False, show_name=True)` | Groups `group` summing `column`; emits `label`, `y`, `width`, `x` (angular starts derived for pie wedges). Label parts compose name / `n=N` / `NN.N%`. Passthrough if either column missing. |
+| `StatPie` | `pie` | `(theta=None, radius=None, groups=(), sort=False, show_percent=False, show_count=False, show_name=True)` | Emits one slice per unique `[theta if categorical] + groups` key: `width = 2π · S_i / Σ S` (numeric theta sum, or non-null row count for categorical theta), `x` = width midpoint, `y` = theta-weighted mean radius (plain mean for categorical/zero theta, `1.0` when absent), `label` from name / `n=N` / `NN.N%`, plus each grouping column. Raises on missing, non-finite, negative, or non-positive-total theta and reserved grouping names. |
 | `StatPieLabels` | `pie_labels` | `(column=None, group=None, show_percent=True, show_count=False, label_distance=1.3, sort=True)` | Emits `x` (wedge angle), `y` (`label_distance`), `label_text` (percent/count/name). |
 | `StatRadar` | `radar` | `(shared_axes=True, x_col="x", y_col="y", color_col=None)` | Copies `x_col`/`y_col` into `x`/`y`, adds `x_label`, optionally sorts by `color_col`. |
 | `StatIonFractions` | `ion_fractions` | `(cations=((Ca,), (Mg,), (Na, K)), anions=((HCO3, CO3), (SO4,), (Cl,)))` | Sums slot groups per row, normalizes to fractions, and emits `cation_f0/f1/f2`, `anion_f0/f1/f2`, `dia_anion_pct`, `dia_cation_pct` (see note). |
@@ -437,6 +438,10 @@ implement `compute(data: pd.DataFrame) -> pd.DataFrame`.
   raise `ValueError`. Grouped slots are summed before normalization.
 - `StatSum`/`StatPieLabels` require both `column` and `group` to exist before
   transforming.
+- `StatPie` treats the `theta` column as angular weight and the optional
+  `radius` column as the genuine polar radius. The rendered wedge area
+  `½ · r² · w` is the midpoint-rule Riemann approximation of `∫ ½ r(θ)² dθ`.
+  `StatSum` is unchanged so previously serialized specs keep their behavior.
 - `StatStiffVertices` takes exactly six ion columns in canonical order and emits
   the closed Stiff ring (`-Na+K, -Ca, -Mg, Cl, HCO3, SO4, -Na+K` at y `2, 1, 0,
   0, 1, 2, 2`). Missing columns raise `ValueError`; inputs must already be in

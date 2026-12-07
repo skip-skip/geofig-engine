@@ -3,7 +3,7 @@ from typing import Any
 from geofig_engine.core.coord import CoordPolar
 from geofig_engine.core.geom import GeomBar
 from geofig_engine.core.layer import Layer
-from geofig_engine.core.stat import StatSum
+from geofig_engine.core.stat import StatPie
 from geofig_engine.templates.base import FigureTemplate
 from geofig_engine.utils.typing import SourceType
 from geofig_engine.engine.template_description import mapping_field, template_metadata
@@ -26,11 +26,13 @@ PIE_DEFAULTS: dict[str, Any] = {
 
 @template_metadata(
     name="pie",
-    summary="Pie chart built from category and value columns.",
+    summary="Pie chart with theta-proportional slices and an optional radius.",
     allow_additional=False,
     mapping_fields=[
-        mapping_field("x", required=True, default="x", accepted_types=("category",), label="Angle (theta)", proxies=("theta",), description="Category column used as the polar angle (theta).", layer="bar"),
-        mapping_field("y", required=True, default="y", accepted_types=("number",), label="Radius (r)", proxies=("r",), description="Value column used as the polar radius (r).", layer="bar"),
+        mapping_field("x", required=True, default="x", accepted_types=("number", "category"), label="Angle (theta)", proxies=("theta",), description="Weight column used for slice angles (theta); categorical values count rows.", layer="bar"),
+        mapping_field("y", required=False, accepted_types=("number",), label="Radius (r)", proxies=("r",), description="Optional radial value column (r); slices default to unit radius.", layer="bar"),
+        mapping_field("color", accepted_types=("category", "number"), binding="column_or_value", description="Slice colour column or constant; column-bound values form slices.", layer="bar"),
+        mapping_field("alpha", accepted_types=("number", "category"), binding="column_or_value", description="Slice opacity column or constant; column-bound values form slices.", layer="bar"),
     ],
 )
 def pie_builder(
@@ -38,32 +40,60 @@ def pie_builder(
     settings: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> "TemplateRecipe":
-    """Native registry builder for ``pie`` (18.4).
+    """Native registry builder for ``pie`` (18.4 / 25.3).
 
-    ``show_percent`` / ``show_count`` / ``show_name`` come from flat settings
-    or direct factory kwargs; renderer settings merge into the defaults.
+    ``theta``/``x`` provides the slice angle weights, ``r``/``y`` an optional
+    radius, and column-bound ``color``/``alpha`` sources split the slices in
+    legend precedence order. ``show_percent`` / ``show_count`` / ``show_name``
+    come from flat settings or direct factory kwargs; renderer settings merge
+    into the defaults.
     """
-    from geofig_engine.engine.api import DEFAULT_TEMPLATE_MAPPING, TemplateRecipe
+    from geofig_engine.engine.api import TemplateRecipe
 
     options = settings or {}
     effective_mapping = (
         dict(mapping or {})
         if kwargs.get("_legacy_factory", False)
-        else {**DEFAULT_TEMPLATE_MAPPING, **(mapping or {})}
+        else {"x": "x", **(mapping or {})}
     )
-    cat_col = effective_mapping.get("x")
-    val_col = effective_mapping.get("y")
-    if cat_col is None or val_col is None:
-        raise ValueError("pie template requires 'x' (category) and 'y' (value) in mapping")
+    theta_col = effective_mapping.get("x", effective_mapping.get("theta"))
+    radius_col = effective_mapping.get("y", effective_mapping.get("r"))
+    if theta_col is None:
+        raise ValueError("pie template requires 'x' (or 'theta') in mapping")
+
+    layer_mapping: dict[str, SourceType] = {
+        "x": "x",
+        "y": "y",
+        "width": "width",
+        "label": "label",
+    }
+
+    group_columns: list[str] = []
+
+    if "color" in effective_mapping:
+        color_source = effective_mapping["color"]
+        layer_mapping["color"] = color_source
+        if isinstance(color_source, str):
+            group_columns.append(color_source)
+    else:
+        layer_mapping["color"] = "label"
+
+    if "alpha" in effective_mapping:
+        alpha_source = effective_mapping["alpha"]
+        layer_mapping["alpha"] = alpha_source
+        if isinstance(alpha_source, str):
+            group_columns.append(alpha_source)
 
     return TemplateRecipe(
         name="pie",
         layers=[
             Layer(
                 geom=GeomBar(),
-                stat=StatSum(
-                    column=str(val_col),
-                    group=str(cat_col),
+                stat=StatPie(
+                    theta=str(theta_col),
+                    radius=None if radius_col is None else str(radius_col),
+                    groups=tuple(dict.fromkeys(group_columns)),
+                    sort=kwargs.get("sort", options.get("sort", False)),
                     show_percent=kwargs.get(
                         "show_percent", options.get("show_percent", False)
                     ),
@@ -74,13 +104,7 @@ def pie_builder(
                         "show_name", options.get("show_name", True)
                     ),
                 ),
-                mapping={
-                    "x": "x",
-                    "y": 1.0,
-                    "width": "width",
-                    "color": "label",
-                    "label": "label",
-                },
+                mapping=layer_mapping,
             ),
         ],
         coord=CoordPolar(theta="x"),

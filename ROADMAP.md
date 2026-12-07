@@ -800,3 +800,16 @@ resolve both channels through the shared helpers; `GeomText`'s font-size `size`
 stays numeric-only. `alpha: <column>` legend blocks sample the resolved ramp.
 Full suite: **2050 passed / 8 skipped** (the 8 skips are optional-dependency
 gates, not warning-policy skips).
+
+WP `25_3_pie_radius_geometry` makes the `pie` template's mapped radius a
+genuine polar radius (breaking, pre-1.0). A new `StatPie` (`name="pie"`) emits
+one slice per unique combination of the categorical `theta` column and each
+column-bound `color`/`alpha` source, in legend precedence order. Slice width is
+`2π · S_i / Σ S` (numeric theta sum, or non-null row count for categorical
+theta), the center is the width midpoint, and the radius is the theta-weighted
+mean of the non-null `r` values (plain mean for categorical/zero theta, `1.0`
+when no radius is mapped). The wedge area `½ · r² · w` is a midpoint Riemann
+approximation of `∫ ½ r(θ)² dθ`. `y` becomes optional, `color`/`alpha` are
+`column_or_value` channels, and `StatSum` stays unchanged for previously
+serialized specs. Full suite: **2076 passed / 8 skipped** (the 8 skips are
+optional-dependency gates, not warning-policy skips).

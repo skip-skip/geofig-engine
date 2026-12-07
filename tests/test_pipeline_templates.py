@@ -607,6 +607,91 @@ class TestMappingProxyAliases:
         assert list(specs[0].layers[0].visual_mapping["y"]) == list(frame["y"])
 
 
+class TestPieGeometry:
+    @staticmethod
+    def _frame():
+        return pd.DataFrame(
+            {
+                "cat": ["a", "b", "c", "d"],
+                "val": [1.0, 2.0, 3.0, 4.0],
+                "r": [2.0, 4.0, 6.0, 8.0],
+            }
+        )
+
+    def test_grouped_slices_render_theta_shares_and_radius(self):
+        frame = self._frame()
+        figures = render_template(
+            frame, "pie", mapping={"x": "val", "y": "r", "color": "cat"}
+        )
+        patches = figures[0].axes[0].patches
+        assert len(patches) == len(frame)
+        total = frame["val"].sum()
+        widths = [2 * np.pi * value / total for value in frame["val"]]
+        starts = np.concatenate([[0.0], np.cumsum(widths)[:-1]])
+        for patch, start, width, radius in zip(
+            patches, starts, widths, frame["r"]
+        ):
+            assert patch.get_width() == pytest.approx(width)
+            assert patch.get_height() == pytest.approx(radius)
+            assert patch.get_x() + patch.get_width() / 2 == pytest.approx(
+                start + width / 2
+            )
+        assert sum(patch.get_width() for patch in patches) == pytest.approx(
+            2 * np.pi
+        )
+
+    def test_composite_color_and_alpha_slices(self):
+        frame = pd.DataFrame(
+            {
+                "cat": ["a", "b", "c", "d"],
+                "val": [1.0, 1.0, 2.0, 2.0],
+                "grade": ["low", "high", "low", "high"],
+                "opacity": [0.2, 0.8, 0.2, 0.8],
+            }
+        )
+        spec = build_template_specs(
+            frame,
+            "pie",
+            mapping={"x": "val", "color": "grade", "alpha": "opacity"},
+        )[0]
+        stat = spec.layers[0].stat
+        out = stat.compute(frame)
+        assert list(zip(out["grade"], out["opacity"])) == [
+            ("low", 0.2),
+            ("high", 0.8),
+        ]
+        assert spec.layers[0].visual_mapping["color"].tolist() == [
+            "low",
+            "high",
+        ]
+        assert spec.layers[0].visual_mapping["alpha"].tolist() == pytest.approx(
+            [0.2, 0.8]
+        )
+
+    def test_categorical_theta_weights_by_count(self):
+        frame = pd.DataFrame({"cat": ["a", "a", "b"], "val": [1.0, 1.0, 1.0]})
+        spec = build_template_specs(frame, "pie", mapping={"x": "cat"})[0]
+        out = spec.layers[0].stat.compute(frame)
+        assert out["cat"].tolist() == ["a", "b"]
+        assert out["width"].tolist() == pytest.approx(
+            [2 * np.pi * 2 / 3, 2 * np.pi * 1 / 3]
+        )
+
+    def test_radius_proxy_and_canonical_produce_identical_specs(self):
+        frame = self._frame()
+        canonical = {"x": "val", "y": "r", "color": "cat"}
+        proxied = {"theta": "val", "r": "r", "color": "cat"}
+        canonical_specs = [
+            figure_spec_to_dict(spec)
+            for spec in build_template_specs(frame, "pie", mapping=canonical)
+        ]
+        proxied_specs = [
+            figure_spec_to_dict(spec)
+            for spec in build_template_specs(frame, "pie", mapping=proxied)
+        ]
+        assert proxied_specs == canonical_specs
+
+
 class TestProxyCatalog:
     SITE_MAP_SETTINGS = {"basemap": None, "contours": None, "streams": None}
 

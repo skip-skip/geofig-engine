@@ -13,7 +13,7 @@ from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
 from geofig_engine.core.geom import Geom, GeomAbline, GeomArea, GeomBar, GeomBoundary, GeomBox, GeomErrorbar, GeomFunctionLine, GeomHSpan, GeomImageInset, GeomLabel, GeomLine, GeomPoint, GeomPolygon, GeomRect, GeomRibbon, GeomSitePoint, GeomStepLine, GeomText, GeomViolin, GeomVSpan
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
-from geofig_engine.core.stat import StatIdentity
+from geofig_engine.core.stat import StatIdentity, StatPie
 from geofig_engine.renderers import BaseRenderer, MatplotlibRenderer
 from geofig_engine.renderers.matplotlib.handlers import (
     render_boundary,
@@ -1399,6 +1399,51 @@ class TestMatplotlibRendererCoord:
             ],
         )
         assert renderer.supports(spec) is True
+
+
+class TestMatplotlibRendererPie:
+    def test_polar_bars_match_theta_shares_and_radius(self):
+        data = pd.DataFrame(
+            {
+                "cat": ["a", "b", "c", "d"],
+                "val": [1.0, 2.0, 3.0, 4.0],
+                "r": [2.0, 4.0, 6.0, 8.0],
+            }
+        )
+        stat_out = StatPie(theta="val", radius="r", groups=("cat",)).compute(data)
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={"figsize": (4, 4)},
+            context={},
+            template_name="custom",
+            coord=CoordPolar(theta="x"),
+            layers=[
+                LayerSpec(
+                    geom=GeomBar(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": stat_out["x"],
+                        "y": stat_out["y"],
+                        "width": stat_out["width"],
+                    },
+                ),
+            ],
+        )
+        fig = MatplotlibRenderer().render(spec)
+        patches = fig.axes[0].patches
+        assert [patch.get_height() for patch in patches] == pytest.approx(
+            stat_out["y"].tolist()
+        )
+        assert [patch.get_width() for patch in patches] == pytest.approx(
+            stat_out["width"].tolist()
+        )
+        assert [
+            patch.get_x() + patch.get_width() / 2 for patch in patches
+        ] == pytest.approx(stat_out["x"].tolist())
+        assert sum(patch.get_width() for patch in patches) == pytest.approx(
+            2 * np.pi
+        )
 
 
 class TestMatplotlibRendererFacet:

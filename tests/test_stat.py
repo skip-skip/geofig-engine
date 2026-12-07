@@ -12,6 +12,7 @@ from geofig_engine.core.stat import (
     StatCount,
     StatSmooth,
     StatSum,
+    StatPie,
     StatPieLabels,
     StatRadar,
     StatStiffVertices,
@@ -101,6 +102,160 @@ class TestStatSum:
         s = StatSum(column="val", group="cat")
         result = s.compute(df)
         assert result is df
+
+
+class TestStatPie:
+    def test_numeric_theta_grouped_by_color(self):
+        df = pd.DataFrame(
+            {
+                "cat": ["a", "b", "c", "d"],
+                "val": [1.0, 2.0, 3.0, 4.0],
+                "r": [2.0, 4.0, 6.0, 8.0],
+            }
+        )
+        result = StatPie(theta="val", radius="r", groups=("cat",)).compute(df)
+        assert result["cat"].tolist() == ["a", "b", "c", "d"]
+        assert result["width"].tolist() == pytest.approx(
+            2 * np.pi * np.array([1.0, 2.0, 3.0, 4.0]) / 10.0
+        )
+        assert result["width"].sum() == pytest.approx(2 * np.pi)
+        starts = result["width"].cumsum().shift(1).fillna(0)
+        assert result["x"].tolist() == pytest.approx(
+            (starts + result["width"] / 2).tolist()
+        )
+        assert result["y"].tolist() == pytest.approx([2.0, 4.0, 6.0, 8.0])
+        assert result["label"].tolist() == ["a", "b", "c", "d"]
+
+    def test_radius_is_theta_weighted_mean(self):
+        df = pd.DataFrame(
+            {
+                "cat": ["a", "a", "b"],
+                "val": [1.0, 2.0, 3.0],
+                "r": [2.0, 10.0, 6.0],
+            }
+        )
+        result = StatPie(theta="val", radius="r", groups=("cat",)).compute(df)
+        # slice a: (1*2 + 2*10) / 3 == 22/3
+        assert result["y"].tolist() == pytest.approx([22.0 / 3.0, 6.0])
+
+    def test_categorical_theta_uses_counts_and_plain_mean(self):
+        df = pd.DataFrame(
+            {
+                "cat": ["a", "a", "b"],
+                "r": [1.0, 3.0, 5.0],
+            }
+        )
+        result = StatPie(theta="cat", radius="r").compute(df)
+        assert result["cat"].tolist() == ["a", "b"]
+        assert result["width"].tolist() == pytest.approx(
+            [2 * np.pi * 2 / 3, 2 * np.pi * 1 / 3]
+        )
+        assert result["y"].tolist() == pytest.approx([2.0, 5.0])
+
+    def test_composite_color_and_alpha_groups(self):
+        df = pd.DataFrame(
+            {
+                "cat": ["a", "b", "c", "d"],
+                "val": [1.0, 1.0, 2.0, 2.0],
+                "grade": ["low", "high", "low", "high"],
+                "opacity": [0.2, 0.8, 0.2, 0.8],
+            }
+        )
+        result = StatPie(
+            theta="val", groups=("grade", "opacity")
+        ).compute(df)
+        assert len(result) == 2
+        assert list(zip(result["grade"], result["opacity"])) == [
+            ("low", 0.2),
+            ("high", 0.8),
+        ]
+        assert result["width"].tolist() == pytest.approx(
+            [np.pi, np.pi]
+        )
+
+    def test_numeric_theta_without_group_is_full_disk(self):
+        df = pd.DataFrame({"theta": [1.0, 2.0, 3.0]})
+        result = StatPie(theta="theta").compute(df)
+        assert len(result) == 1
+        assert result["width"].iloc[0] == pytest.approx(2 * np.pi)
+        assert result["x"].iloc[0] == pytest.approx(np.pi)
+        assert result["y"].iloc[0] == 1.0
+
+    def test_no_radius_mapping_defaults_to_unit(self):
+        df = pd.DataFrame({"cat": ["a", "b"], "val": [1.0, 3.0]})
+        result = StatPie(theta="val", groups=("cat",)).compute(df)
+        assert result["y"].tolist() == [1.0, 1.0]
+
+    def test_missing_radius_values_use_non_null_mean(self):
+        df = pd.DataFrame(
+            {
+                "cat": ["a", "a", "b", "b"],
+                "val": [1.0, 1.0, 1.0, 1.0],
+                "r": [np.nan, 4.0, np.nan, np.nan],
+            }
+        )
+        result = StatPie(theta="val", radius="r", groups=("cat",)).compute(df)
+        assert result["y"].tolist() == pytest.approx([4.0, 1.0])
+
+    def test_sort_orders_by_weight_descending(self):
+        df = pd.DataFrame({"cat": ["a", "b"], "val": [1.0, 3.0]})
+        result = StatPie(
+            theta="val", groups=("cat",), sort=True
+        ).compute(df)
+        assert result["cat"].tolist() == ["b", "a"]
+        assert result["x"].iloc[0] == pytest.approx(
+            2 * np.pi * 3 / 4 / 2
+        )
+
+    def test_negative_theta_raises(self):
+        df = pd.DataFrame({"theta": [1.0, -1.0]})
+        with pytest.raises(ValueError, match="non-negative"):
+            StatPie(theta="theta").compute(df)
+
+    def test_non_finite_theta_raises(self):
+        df = pd.DataFrame({"theta": [1.0, np.inf]})
+        with pytest.raises(ValueError, match="finite"):
+            StatPie(theta="theta").compute(df)
+
+    def test_non_positive_total_raises(self):
+        df = pd.DataFrame({"theta": [0.0, 0.0]})
+        with pytest.raises(ValueError, match="positive theta total"):
+            StatPie(theta="theta").compute(df)
+
+    def test_missing_keys_are_dropped(self):
+        df = pd.DataFrame(
+            {
+                "cat": ["a", np.nan, "b"],
+                "val": [1.0, 2.0, 3.0],
+            }
+        )
+        result = StatPie(theta="val", groups=("cat",)).compute(df)
+        assert result["cat"].tolist() == ["a", "b"]
+
+    def test_label_modes(self):
+        df = pd.DataFrame({"cat": ["a", "b", "b"], "val": [1.0, 1.0, 1.0]})
+        result = StatPie(
+            theta="val",
+            groups=("cat",),
+            show_percent=True,
+            show_count=True,
+        ).compute(df)
+        assert result["label"].tolist() == ["a\nn=1\n33.3%", "b\nn=2\n66.7%"]
+
+    def test_reserved_grouping_column_raises(self):
+        df = pd.DataFrame({"theta": [1.0, 2.0], "x": ["a", "b"]})
+        with pytest.raises(ValueError, match="collide"):
+            StatPie(theta="theta", groups=("x",)).compute(df)
+
+    def test_missing_theta_column_raises(self):
+        df = pd.DataFrame({"a": [1.0]})
+        with pytest.raises(ValueError, match="theta column 'theta' is missing"):
+            StatPie(theta="theta").compute(df)
+
+    def test_missing_radius_column_raises(self):
+        df = pd.DataFrame({"theta": [1.0]})
+        with pytest.raises(ValueError, match="radius column 'r' is missing"):
+            StatPie(theta="theta", radius="r").compute(df)
 
 
 class TestStatPieLabels:
