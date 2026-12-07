@@ -1598,6 +1598,15 @@ class MatplotlibRenderer(BaseRenderer):
     def render_legend(self, legend_data: LegendAccumulator, fontsize: float = 9) -> plt.Figure:
         return render_legend_figure(legend_data, fontsize=fontsize)
 
+    def save(self, figure, path, settings=None) -> None:
+        """Write a matplotlib figure to ``path`` and release its state.
+
+        Mirrors the historical ``savedir`` persistence (``savefig`` followed by
+        ``clf``) so PNG output remains byte-for-byte unchanged.
+        """
+        figure.savefig(str(path))
+        figure.clf()
+
     def _render_basemap(self, ax, coord: CoordGeo, setting, limits) -> None:
         """Paint XYZ tile imagery beneath the layer stack (wp14).
 

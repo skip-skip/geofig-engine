@@ -4,6 +4,8 @@ Tests for the new Grammer of Graphics API path in FigureEngine.
 
 import sys
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -709,7 +711,7 @@ class TestBuildTemplateSpecs:
                 return "legend"
 
         monkeypatch.setattr(engine_api, "build_template_specs", fake_build)
-        monkeypatch.setattr(renderers, "MatplotlibRenderer", FakeRenderer)
+        monkeypatch.setattr(renderers, "get_renderer", lambda name: FakeRenderer())
 
         figures = engine_api.render_template(frame, template)
 
@@ -720,6 +722,77 @@ class TestBuildTemplateSpecs:
         assert captured["template"] is template
         for key in ("mapping", "settings", "iterators", "facet", "coord"):
             assert captured[key] is None
+
+    def test_render_template_dispatches_bokeh_renderer(self, monkeypatch):
+        import geofig_engine.renderers as renderers
+
+        frame = make_dataset().dataframe
+        template = "bivariate"
+        captured = {}
+
+        class FakeBokehRenderer:
+            default_suffix = "html"
+
+            def render_all(self, specs):
+                captured["specs"] = list(specs)
+                return ["bokeh-model"]
+
+            def render_legend(self, accumulator):
+                captured["legend"] = True
+                return None
+
+            def save(self, figure, path, settings=None):
+                captured["save"] = (figure, path, settings)
+
+        def fake_get_renderer(name):
+            captured["renderer_name"] = name
+            return FakeBokehRenderer()
+
+        monkeypatch.setattr(renderers, "get_renderer", fake_get_renderer)
+
+        figures = engine_api.render_template(
+            frame, template, renderer_name="bokeh"
+        )
+
+        assert captured["renderer_name"] == "bokeh"
+        assert captured["legend"] is True
+        assert figures == ["bokeh-model"]
+        assert len(captured["specs"]) == 1
+        assert captured["specs"][0].template_name == "bivariate"
+        assert "save" not in captured
+
+    def test_render_template_saves_with_renderer_suffix_and_skips_missing_legend(
+        self, monkeypatch, tmp_path
+    ):
+        import geofig_engine.renderers as renderers
+
+        frame = make_dataset().dataframe
+        template = bivariate(mapping={"x": "x", "y": "y", "color": "group"})
+        saved = []
+
+        class FakeBokehRenderer:
+            default_suffix = "html"
+
+            def render_all(self, specs):
+                return ["bokeh-model" for _ in specs]
+
+            def render_legend(self, accumulator):
+                return None
+
+            def save(self, figure, path, settings=None):
+                saved.append((figure, Path(path).name, settings))
+
+        monkeypatch.setattr(
+            renderers, "get_renderer", lambda name: FakeBokehRenderer()
+        )
+
+        figures = engine_api.render_template(
+            frame, template, renderer_name="bokeh", savedir=tmp_path
+        )
+
+        assert figures == ["bokeh-model"]
+        assert [name for _, name, _ in saved] == ["001.html"]
+        assert not list(tmp_path.glob("legend.*"))
 
     @pytest.mark.parametrize("key", ["piper", "stiff"])
     def test_capability_restrictions_come_from_declared_metadata(self, key):

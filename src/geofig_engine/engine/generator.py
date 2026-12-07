@@ -647,14 +647,9 @@ class FigureGenerator:
         Missing required channels surface here as an informative error at
         spec-build time (no eager validation earlier).
         """
-        from geofig_engine.renderers import MatplotlibRenderer
+        from geofig_engine.renderers import get_renderer
 
         if renderer is None:
-            if renderer_name != "matplotlib":
-                raise ValueError(
-                    f"Unsupported renderer: '{renderer_name}'. "
-                    "Only 'matplotlib' is available."
-                )
-            renderer = MatplotlibRenderer()
+            renderer = get_renderer(renderer_name)
         specs = self.build_specs()
         return list(renderer.render_all(specs))

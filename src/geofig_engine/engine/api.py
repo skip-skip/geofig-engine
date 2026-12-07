@@ -789,8 +789,8 @@ def render_template(
     """Render a template to a list of figures (canonical Phase 15 entry).
 
     Spec construction is delegated to :func:`build_template_specs`; this entry
-    point adds renderer gating, rendering, the legend figure, and optional PNG
-    persistence.
+    point adds renderer dispatch, rendering, the optional legend figure, and
+    optional persistence using the renderer's own file format.
 
     Args:
         data: ``DataProvider`` (passed through), ``pd.DataFrame`` (wrapped in
@@ -813,23 +813,28 @@ def render_template(
             combination, each containing the full facet panel grid.
             Unsupported when the template declares ``facet: False``.
         coord: Overrides the recipe coord when given.
-        savedir: If provided, each figure is persisted as a PNG using the
-            legacy naming convention (zero-padded index + iterator key parts),
-            plus a ``legend.png``.
-        renderer_name: Backend name; only ``"matplotlib"`` is supported.
+        savedir: If provided, each figure is persisted using the legacy naming
+            convention (zero-padded index + iterator key parts) with the
+            renderer's ``default_suffix`` (``.png`` for matplotlib, ``.html``
+            for Bokeh). A ``legend<suffix>`` file is written only when the
+            renderer exposes ``render_legend`` and it returns a figure.
+        renderer_name: Registry key resolved via ``get_renderer`` —
+            ``"matplotlib"`` (default) or the optional ``"bokeh"`` backend.
 
     Returns:
-        ``list[Figure]`` — the rendered backend figures. ``specs`` and the
+        ``list[Figure]`` — the rendered backend figures (matplotlib figures or
+        Bokeh models, depending on ``renderer_name``). ``specs`` and the
         legend figure are **not** returned here; they live in the legacy path
         (``render_template_legacy``, ``15_wp5``).
 
     Raises:
         KeyError: Unknown template key (message lists the available keys).
         TypeError: Unsupported ``data`` or ``template`` type.
-        ValueError: Unsupported ``renderer_name``, unsupported ``iterators`` /
+        ValueError: Unknown ``renderer_name``, unsupported ``iterators`` /
             ``facet`` for the template's declared capabilities, or missing
             required channels at spec-build time (informative message, not a
             traceback into generator internals).
+        ImportError: ``renderer_name="bokeh"`` without the optional extra.
     """
     specs = build_template_specs(
         data=data,
@@ -841,41 +846,43 @@ def render_template(
         coord=coord,
     )
 
-    # Renderer gating
-    from geofig_engine.renderers import MatplotlibRenderer
+    # Renderer dispatch (lazy Bokeh import inside the registry)
+    from geofig_engine.renderers import get_renderer
 
-    if renderer_name != "matplotlib":
-        raise ValueError(
-            f"Unsupported renderer: '{renderer_name}'. Only 'matplotlib' is available."
-        )
-    renderer = MatplotlibRenderer()
+    renderer = get_renderer(renderer_name)
 
     # Render
     figures = list(renderer.render_all(specs))
 
-    # Legend figure (replicates the legacy entry path)
+    # Optional legend artifact (matplotlib has one; Bokeh legends are native)
     accumulator = LegendAccumulator()
     for spec in specs:
         accumulator.add_from_spec(spec)
-    legend_fig = renderer.render_legend(accumulator)
+    legend_fig = (
+        renderer.render_legend(accumulator)
+        if hasattr(renderer, "render_legend")
+        else None
+    )
     include_legend = not specs or any(
         resolve_legend_channels(spec.settings.get("legend")) for spec in specs
     )
 
-    # Optional persistence — legacy naming + legend.png
+    # Optional persistence — legacy naming + optional legend artifact
     if savedir is not None:
         save_dir = Path(savedir)
         save_dir.mkdir(parents=True, exist_ok=True)
+        suffix = getattr(renderer, "default_suffix", "png")
         for idx, (spec, fig) in enumerate(zip(specs, figures), start=1):
             parts = [str(idx).zfill(3)]
             for key in spec.iterator_key:
                 val = spec.context.get(key, "unknown")
                 parts.append(str(val))
-            filename = "_".join(parts) + ".png"
-            fig.savefig(str(save_dir / filename))
-            fig.clf()
-        if include_legend:
-            legend_fig.savefig(str(save_dir / "legend.png"))
-            legend_fig.clf()
+            filename = "_".join(parts) + f".{suffix}"
+            renderer.save(fig, save_dir / filename, spec.settings)
+        if include_legend and legend_fig is not None:
+            legend_settings = specs[-1].settings if specs else {}
+            renderer.save(
+                legend_fig, save_dir / f"legend.{suffix}", legend_settings
+            )
 
     return figures

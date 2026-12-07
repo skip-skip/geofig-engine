@@ -2,6 +2,11 @@
 Tests for FigEngine renderers.
 """
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -14,7 +19,7 @@ from geofig_engine.core.geom import Geom, GeomAbline, GeomArea, GeomBar, GeomBou
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.core.stat import StatIdentity, StatPie
-from geofig_engine.renderers import BaseRenderer, MatplotlibRenderer
+from geofig_engine.renderers import BaseRenderer, MatplotlibRenderer, available_renderers, get_renderer
 from geofig_engine.renderers.matplotlib.handlers import (
     render_boundary,
     render_geo_label,
@@ -27,6 +32,121 @@ from geofig_engine.renderers.matplotlib.renderer import _GEOM_HANDLERS
 class DummyRenderer(BaseRenderer):
     def render(self, spec: FigureSpec) -> str:
         return f"rendered {spec.template_name}"
+
+
+class TestRendererRegistry:
+    @staticmethod
+    def _point_spec() -> FigureSpec:
+        data = pd.DataFrame({"x": [1.0, 2.0], "y": [2.0, 3.0]})
+        return FigureSpec(
+            data=data,
+            mappings={},
+            settings={"figsize": (4, 4)},
+            context={},
+            template_name="custom",
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={"x": data["x"], "y": data["y"]},
+                )
+            ],
+        )
+
+    @staticmethod
+    def _block_bokeh(monkeypatch) -> None:
+        for name in [
+            key
+            for key in sys.modules
+            if key == "bokeh" or key.startswith("bokeh.")
+        ]:
+            monkeypatch.delitem(sys.modules, name, raising=False)
+        monkeypatch.setitem(sys.modules, "bokeh", None)
+        for name in (
+            "geofig_engine.renderers.bokeh",
+            "geofig_engine.renderers.bokeh.renderer",
+        ):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+        monkeypatch.delattr(
+            sys.modules["geofig_engine.renderers"], "bokeh", raising=False
+        )
+
+    def test_available_renderers_lists_registry_keys(self):
+        assert available_renderers() == ["matplotlib", "bokeh"]
+
+    def test_get_renderer_returns_matplotlib(self):
+        assert isinstance(get_renderer("matplotlib"), MatplotlibRenderer)
+
+    def test_get_renderer_returns_bokeh(self):
+        pytest.importorskip("bokeh")
+        from geofig_engine.renderers.bokeh import BokehRenderer
+
+        assert isinstance(get_renderer("bokeh"), BokehRenderer)
+
+    def test_unknown_renderer_lists_available_names(self):
+        with pytest.raises(ValueError, match="matplotlib") as excinfo:
+            get_renderer("plotly")
+        message = str(excinfo.value)
+        assert "plotly" in message
+        assert "bokeh" in message
+
+    def test_matplotlib_works_with_bokeh_import_blocked(self, monkeypatch):
+        self._block_bokeh(monkeypatch)
+
+        renderer = get_renderer("matplotlib")
+        figures = renderer.render_all([self._point_spec()])
+
+        assert len(figures) == 1
+        assert figures[0].axes
+
+    def test_package_imports_without_bokeh(self):
+        code = (
+            "import sys\n"
+            "sys.modules['bokeh'] = None\n"
+            "import geofig_engine.renderers as r\n"
+            "assert r.available_renderers() == ['matplotlib', 'bokeh']\n"
+            "assert type(r.get_renderer('matplotlib')).__name__ == "
+            "'MatplotlibRenderer'\n"
+        )
+
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=Path(__file__).resolve().parents[1],
+            env={
+                **os.environ,
+                "PYTHONPATH": str(
+                    Path(__file__).resolve().parents[1] / "src"
+                ),
+            },
+        )
+
+        assert result.returncode == 0, result.stderr
+
+    def test_base_renderer_default_suffix_is_png(self):
+        assert BaseRenderer.default_suffix == "png"
+        assert MatplotlibRenderer.default_suffix == "png"
+
+    def test_matplotlib_save_writes_png(self, tmp_path):
+        figure = plt.figure()
+        figure.add_subplot(111).plot([1, 2], [3, 4])
+        path = tmp_path / "figure.png"
+
+        try:
+            MatplotlibRenderer().save(figure, path)
+
+            assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        finally:
+            plt.close(figure)
+
+    def test_bokeh_import_failure_hints_extra(self, monkeypatch):
+        self._block_bokeh(monkeypatch)
+
+        with pytest.raises(
+            ImportError, match=r"pip install geofig-engine\[bokeh\]"
+        ):
+            get_renderer("bokeh")
 
 
 def test_base_renderer_render_all():

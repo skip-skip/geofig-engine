@@ -33,12 +33,16 @@ class TestPackagingMetadata:
 
     def test_optional_extras_are_declared(self):
         extras = _pyproject()["project"]["optional-dependencies"]
-        assert {"dev", "geo", "network", "full"} <= set(extras)
+        assert {"dev", "geo", "network", "bokeh", "panel", "full"} <= set(extras)
         assert {"pytest", "pytest-cov", "build"} <= _requirement_names(extras["dev"])
         assert {"pyproj", "pyshp"} <= _requirement_names(extras["geo"])
         assert {"requests", "pillow", "xyzservices"} <= _requirement_names(
             extras["network"]
         )
+        assert {"bokeh"} <= _requirement_names(extras["bokeh"])
+        assert {"bokeh", "panel"} <= _requirement_names(extras["panel"])
+        assert "bokeh" in _requirement_names(extras["dev"])
+        assert "bokeh" in _requirement_names(extras["full"])
         assert _requirement_names(extras["geo"]) | _requirement_names(
             extras["network"]
         ) <= _requirement_names(extras["full"])

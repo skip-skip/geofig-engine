@@ -19,6 +19,7 @@ dev = [
     "pytest",
     "pytest-cov",
     "build",
+    "bokeh>=3.4",
 ]
 geo = [
     "pyproj>=3.4",
@@ -29,10 +30,18 @@ network = [
     "pillow",
     "xyzservices",
 ]
+bokeh = [
+    "bokeh>=3.4",
+]
+panel = [
+    "bokeh>=3.4",
+    "panel>=1.4",
+]
 full = [
     "pytest",
     "pytest-cov",
     "build",
+    "bokeh>=3.4",
     "pyproj>=3.4",
     "pyshp>=2.0",
     "requests",

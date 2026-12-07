@@ -87,6 +87,21 @@ def test_render_dispatches_to_renderer():
     assert results == ["rendered custom"]
 
 
+def test_render_template_savedir_uses_png_suffix(tmp_path):
+    from geofig_engine import render_template
+
+    frame = make_dataset().dataframe
+    render_template(
+        frame,
+        "bivariate",
+        mapping={"x": "x", "y": "y", "color": "group"},
+        savedir=tmp_path,
+    )
+
+    names = sorted(path.name for path in tmp_path.iterdir())
+    assert names == ["001.png", "legend.png"]
+
+
 def test_render_specs_uses_existing_specs():
     engine = FigureEngine()
     dataset = make_dataset()
