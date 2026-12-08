@@ -1,6 +1,12 @@
 """Tests for position adjustment utilities."""
 
+from geofig_engine.core.position import dodge_positions as core_dodge_positions
 from geofig_engine.renderers.matplotlib.position import dodge_positions
+
+
+class TestDodgePositionsReExport:
+    def test_matplotlib_module_re_exports_core_helper(self):
+        assert dodge_positions is core_dodge_positions
 
 
 class TestDodgePositions:

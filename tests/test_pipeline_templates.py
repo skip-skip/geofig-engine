@@ -222,6 +222,38 @@ class TestPipelineBuilders:
         # jittered points (GeomPoint overlay) are drawn as collections
         assert len(figures[0].axes[0].collections) > 0
 
+    def test_boxplot_with_points_renders_on_bokeh_with_both_layers(self, tmp_path):
+        pytest.importorskip("bokeh")
+
+        figures = render_template(
+            data=make_df(),
+            template="boxplot_with_points",
+            mapping={"x": "x", "y": "y"},
+            renderer_name="bokeh",
+        )
+        assert len(figures) == 1
+        glyphs = [
+            type(renderer.glyph).__name__
+            for renderer in figures[0].renderers
+            if hasattr(renderer, "glyph")
+        ]
+        # one box layer set (rect + whisker/cap/median segments) ...
+        assert glyphs.count("Rect") == len(make_df())
+        assert glyphs.count("Segment") == 3 * len(make_df())
+        # ... and the jittered point layer drawn last (on top).
+        assert glyphs[-1] == "Scatter"
+
+        render_template(
+            data=make_df(),
+            template="boxplot_with_points",
+            mapping={"x": "x", "y": "y"},
+            renderer_name="bokeh",
+            savedir=tmp_path,
+        )
+        html_path = tmp_path / "001.html"
+        assert html_path.is_file()
+        assert "<html" in html_path.read_text(encoding="utf-8")
+
     def test_boxplot_categorical_x_documents_jitter_limitation(self):
         # Pre-existing renderer limitation (handlers.py): jittered points
         # add floats to the x series, so a non-numeric x column raises.

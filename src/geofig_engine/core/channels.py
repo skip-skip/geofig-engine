@@ -312,6 +312,42 @@ def resolve_size_values(
     return numeric
 
 
+def resolve_group_order(
+    x_series: pd.Series,
+    sort_mode: str,
+    smush: bool,
+    y_series: pd.Series | None = None,
+) -> list:
+    """Sort unique x-group labels by sort_mode, optionally filtering empty groups.
+
+    Parameters
+    ----------
+    x_series : pd.Series
+        Categorical x-values used for grouping.
+    sort_mode : str
+        One of ``"none"``, ``"forward"``, ``"reverse"``, ``"value_forward"``,
+        or ``"value_reverse"``.
+    smush : bool
+        If True, groups with no data are omitted.
+    y_series : pd.Series or None
+        Numeric y-values. Required for ``value_forward`` / ``value_reverse``.
+    """
+    if len(x_series) == 0:
+        return []
+    unique = list(x_series.unique())
+    if sort_mode == "forward":
+        return sorted(unique)
+    elif sort_mode == "reverse":
+        return sorted(unique, reverse=True)
+    elif sort_mode in ("value_forward", "value_reverse"):
+        if y_series is None:
+            return unique
+        meds = {g: float(y_series[x_series == g].median()) for g in unique}
+        rev = sort_mode == "value_reverse"
+        return sorted(unique, key=lambda g: meds.get(g, 0), reverse=rev)
+    return unique  # none
+
+
 __all__ = [
     "MARKER_STYLES",
     "LINESTYLES",
@@ -322,4 +358,5 @@ __all__ = [
     "resolve_alpha_values",
     "resolve_width_values",
     "resolve_size_values",
+    "resolve_group_order",
 ]

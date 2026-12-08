@@ -14,12 +14,14 @@ from matplotlib.colors import to_rgba
 from geofig_engine.core.channels import (
     LINESTYLES,
     resolve_alpha_values,
+    resolve_group_order,
     resolve_size_values,
     resolve_style_values,
     resolve_width_values,
 )
 from geofig_engine.core.coord import CoordPolar
 from geofig_engine.core.layer import LayerSpec
+from geofig_engine.renderers.matplotlib.position import dodge_positions
 from geofig_engine.renderers.matplotlib.util import resolve_color_series, resolve_marker_series
 
 #: Fill color for ungrouped (NaN) categorical color values in site-point layers.
@@ -285,8 +287,6 @@ def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
     if x is None or y is None:
         raise ValueError("GeomPoint requires both x and y channels")
 
-    from geofig_engine.renderers.matplotlib.position import dodge_positions
-
     geom = layer_spec.geom  # GeomPoint
 
     color = layer_spec.visual_mapping.get("color")
@@ -325,7 +325,6 @@ def render_point(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> Non
 
     # Dodge positions when color grouping is active
     if geom.dodge > 0 and color is not None and isinstance(color, pd.Series):
-        from geofig_engine.renderers.matplotlib.position import dodge_positions
         color_str = color.astype(str)
         x_str = x.astype(str) if not pd.api.types.is_numeric_dtype(x) else x
         all_series = list(color_str.unique())
@@ -800,42 +799,6 @@ def render_errorbar(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> 
     ax.errorbar(x_vals, y_vals, yerr=[yerr_lower, yerr_upper], **kwargs)
 
 
-def _sort_and_filter_groups(
-    x_series: pd.Series,
-    sort_mode: str,
-    smush: bool,
-    y_series: pd.Series | None = None,
-) -> list:
-    """Sort unique x-group labels by sort_mode, optionally filtering empty groups.
-
-    Parameters
-    ----------
-    x_series : pd.Series
-        Categorical x-values used for grouping.
-    sort_mode : str
-        One of ``"none"``, ``"forward"``, ``"reverse"``, ``"value_forward"``,
-        or ``"value_reverse"``.
-    smush : bool
-        If True, groups with no data are omitted.
-    y_series : pd.Series or None
-        Numeric y-values. Required for ``value_forward`` / ``value_reverse``.
-    """
-    if len(x_series) == 0:
-        return []
-    unique = list(x_series.unique())
-    if sort_mode == "forward":
-        return sorted(unique)
-    elif sort_mode == "reverse":
-        return sorted(unique, reverse=True)
-    elif sort_mode in ("value_forward", "value_reverse"):
-        if y_series is None:
-            return unique
-        meds = {g: float(y_series[x_series == g].median()) for g in unique}
-        rev = sort_mode == "value_reverse"
-        return sorted(unique, key=lambda g: meds.get(g, 0), reverse=rev)
-    return unique  # none
-
-
 def _build_color_map(color_series):
     """Build {label -> rgba} from the matplotlib prop cycle (first-appearance order)."""
     import matplotlib.pyplot as plt
@@ -849,8 +812,6 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
         raise ValueError("GeomBox requires both x and y channels")
-
-    from geofig_engine.renderers.matplotlib.position import dodge_positions
 
     geom = layer_spec.geom  # GeomBox
     color = layer_spec.visual_mapping.get("color")
@@ -867,7 +828,7 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
     if color is not None and isinstance(color, pd.Series):
         color_vals = color.astype(str)
         all_series = list(color_vals.unique())
-        groups = _sort_and_filter_groups(x_labels, geom.sort_mode, geom.smush, y_series=y)
+        groups = resolve_group_order(x_labels, geom.sort_mode, geom.smush, y_series=y)
         n_series = len(all_series)
         positions: list[float] = []
         data_vals: list = []
@@ -914,7 +875,7 @@ def render_box(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> None:
         ax.set_xticks(tick_positions)
         ax.set_xticklabels(groups)
     else:
-        groups = _sort_and_filter_groups(x_labels, geom.sort_mode, geom.smush, y_series=y)
+        groups = resolve_group_order(x_labels, geom.sort_mode, geom.smush, y_series=y)
         data_vals = [y[x_labels == g].dropna().values for g in groups]
         data_vals = [d for d in data_vals if len(d) >= geom.min_box_n]
         if not data_vals:
@@ -1034,8 +995,6 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
     if x is None or y is None:
         raise ValueError("GeomViolin requires both x and y channels")
 
-    from geofig_engine.renderers.matplotlib.position import dodge_positions
-
     geom = layer_spec.geom  # GeomViolin
     color = layer_spec.visual_mapping.get("color")
     alpha = layer_spec.visual_mapping.get("alpha")
@@ -1045,7 +1004,7 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
     if color is not None and isinstance(color, pd.Series):
         color_vals = color.astype(str)
         all_series = list(color_vals.unique())
-        groups = _sort_and_filter_groups(x_labels, geom.sort_mode, geom.smush, y_series=y)
+        groups = resolve_group_order(x_labels, geom.sort_mode, geom.smush, y_series=y)
         n_series = len(all_series)
         total_width = 0.8
         positions: list[float] = []
@@ -1085,7 +1044,7 @@ def render_violin(ax: Axes, layer_spec: LayerSpec, order: int, coord=None) -> No
         ax.set_xticks(tick_positions)
         ax.set_xticklabels(groups)
     else:
-        groups = _sort_and_filter_groups(x_labels, geom.sort_mode, geom.smush, y_series=y)
+        groups = resolve_group_order(x_labels, geom.sort_mode, geom.smush, y_series=y)
         data_vals = [y[x_labels == g].dropna().values for g in groups]
         data_vals = [d for d in data_vals if len(d) > 0]
         groups = [g for g, d in zip(groups, data_vals) if len(d) > 0]

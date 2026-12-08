@@ -32,6 +32,7 @@ from geofig_engine.core.geom import (
     GeomArea,
     GeomBar,
     GeomBox,
+    GeomContour,
     GeomErrorbar,
     GeomFunctionLine,
     GeomHSpan,
@@ -43,6 +44,7 @@ from geofig_engine.core.geom import (
     GeomStepLine,
     GeomText,
     GeomVSpan,
+    GeomViolin,
 )
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
@@ -93,6 +95,14 @@ def glyph_renderers(figure) -> list:
 
 def glyph_classes(figure) -> list[str]:
     return [type(model.glyph).__name__ for model in glyph_renderers(figure)]
+
+
+def glyphs_of(figure, name: str) -> list:
+    return [
+        model
+        for model in glyph_renderers(figure)
+        if type(model.glyph).__name__ == name
+    ]
 
 
 def make_model():
@@ -564,12 +574,12 @@ class TestUnsupportedSurface:
 
     def test_excluded_geom_raises_naming_geom(self):
         layers = one_layer(
-            GeomBox(), x=pd.Series([1.0, 2.0]), y=pd.Series([1.0, 2.0])
+            GeomContour(), x=pd.Series([1.0, 2.0]), y=pd.Series([1.0, 2.0])
         )
         renderer = BokehRenderer()
         spec = make_spec(layers=layers)
         assert renderer.supports(spec) is False
-        with pytest.raises(NotImplementedError, match="box"):
+        with pytest.raises(NotImplementedError, match="contour"):
             renderer.render(spec)
 
     def test_linked_children_raise_naming_children(self):
@@ -883,3 +893,336 @@ class TestLegends:
         figure = BokehRenderer().render(spec)
         assert list(figure.legend) == []
         assert len(glyph_renderers(figure)) == 2
+
+
+def rect_sources(figure) -> list[dict]:
+    return [
+        {key: list(value) for key, value in renderer.data_source.data.items()}
+        for renderer in glyphs_of(figure, "Rect")
+    ]
+
+
+def segment_sources(figure) -> list[dict]:
+    return [
+        {key: list(value) for key, value in renderer.data_source.data.items()}
+        for renderer in glyphs_of(figure, "Segment")
+    ]
+
+
+class TestBoxGlyph:
+    def test_box_composes_rect_segments_scatter_and_text(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A"] * 10 + ["B"] * 10,
+                "y": [1, 2, 3, 4, 5, 6, 7, 8, 9, 100]
+                + [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            }
+        )
+        layers = one_layer(
+            GeomBox(show_n=True, showmeans=True), x=data["x"], y=data["y"]
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        assert len(glyphs_of(figure, "Rect")) == 2
+        assert len(glyphs_of(figure, "Segment")) == 6
+        # Two means plus the single flier of group A.
+        assert len(glyphs_of(figure, "Scatter")) == 3
+        texts = glyphs_of(figure, "Text")
+        assert [renderer.data_source.data["text"][0] for renderer in texts] == [
+            "n=10",
+            "n=10",
+        ]
+        assert texts[0].glyph.text_font_size == "7pt"
+
+    def test_box_quartiles_whiskers_and_fliers_follow_percentile_rules(self):
+        values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 100]
+        layers = one_layer(
+            GeomBox(showmeans=True),
+            x=pd.Series(["A"] * len(values)),
+            y=pd.Series(values),
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        (rect,) = rect_sources(figure)
+        assert rect["y"] == pytest.approx([5.5])
+        assert rect["height"] == pytest.approx([4.5])
+
+        segments = segment_sources(figure)
+        whiskers = next(
+            segment for segment in segments if len(segment["x0"]) == 2
+            and segment["y0"] == pytest.approx([3.25, 7.75])
+        )
+        assert whiskers["y1"] == pytest.approx([1.0, 9.0])
+        caps = next(
+            segment for segment in segments if segment["y0"] == pytest.approx([1.0, 9.0])
+        )
+        assert caps["y1"] == pytest.approx([1.0, 9.0])
+        median = next(
+            segment for segment in segments if len(segment["x0"]) == 1
+        )
+        assert median["y0"] == pytest.approx([5.5])
+        assert median["y1"] == pytest.approx([5.5])
+
+        fliers = glyphs_of(figure, "Scatter")[0]
+        assert list(fliers.data_source.data["y"]) == [100.0]
+        means = glyphs_of(figure, "Scatter")[-1]
+        assert list(means.data_source.data["y"]) == pytest.approx([14.5])
+
+    def test_box_min_box_n_and_reverse_sort_drop_and_reorder_groups(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A"] * 3 + ["B"] * 3 + ["C"],
+                "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 9.0],
+            }
+        )
+        layers = one_layer(
+            GeomBox(min_box_n=3, sort_mode="reverse"),
+            x=data["x"],
+            y=data["y"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        assert len(glyphs_of(figure, "Rect")) == 2
+        assert figure.xaxis[0].major_label_overrides == {1: "B", 2: "A"}
+
+    def test_box_min_box_n_drops_individual_dodged_series(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A"] * 4 + ["B"] * 6,
+                "y": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                "group": ["u", "u", "v", "v", "u", "u", "u", "v", "v", "v"],
+            }
+        )
+        layers = one_layer(
+            GeomBox(min_box_n=3),
+            x=data["x"],
+            y=data["y"],
+            color=data["group"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        # A/u and A/v have two observations each; B/u and B/v have three.
+        assert len(glyphs_of(figure, "Rect")) == 2
+        assert figure.xaxis[0].major_label_overrides == {1: "A", 2: "B"}
+
+    def test_box_is_horizontal_leaves_the_layout_unchanged(self):
+        data = pd.DataFrame(
+            {"x": ["A"] * 4 + ["B"] * 4, "y": [1, 2, 3, 4, 5, 6, 7, 8]}
+        )
+
+        upright = BokehRenderer().render(
+            make_spec(
+                layers=one_layer(GeomBox(), x=data["x"], y=data["y"])
+            )
+        )
+        horizontal = BokehRenderer().render(
+            make_spec(
+                layers=one_layer(
+                    GeomBox(is_horizontal=True), x=data["x"], y=data["y"]
+                )
+            )
+        )
+
+        assert rect_sources(upright) == rect_sources(horizontal)
+        assert segment_sources(upright) == segment_sources(horizontal)
+
+    def test_grouped_box_dodges_and_builds_one_native_legend(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A", "A", "A", "A", "B", "B", "B", "B"],
+                "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
+                "group": ["u", "u", "v", "v", "u", "u", "v", "v"],
+            }
+        )
+        layers = one_layer(
+            GeomBox(box_width=0.8),
+            x=data["x"],
+            y=data["y"],
+            color=data["group"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        rects = rect_sources(figure)
+        assert [rect["x"][0] for rect in rects] == pytest.approx(
+            [0.8, 1.2, 1.8, 2.2]
+        )
+        assert [rect["width"][0] for rect in rects] == pytest.approx(
+            [0.34, 0.34, 0.34, 0.34]
+        )
+        assert figure.xaxis[0].major_label_overrides == {1: "A", 2: "B"}
+
+        assert len(figure.legend) == 1
+        legend = figure.legend[0]
+        assert legend.title == "group"
+        assert [item.label.value for item in legend.items] == ["u", "v"]
+        assert [
+            item.renderers[0].data_source.data["x"][0] for item in legend.items
+        ] == pytest.approx([0.8, 1.2])
+
+    def test_box_alpha_and_width_channels_apply_per_group(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A", "A", "B", "B"],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "alpha": [0.2, 0.3, 0.6, 0.7],
+                "width": [2.0, 2.0, 4.0, 4.0],
+            }
+        )
+        layers = one_layer(
+            GeomBox(),
+            x=data["x"],
+            y=data["y"],
+            alpha=data["alpha"],
+            width=data["width"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        rects = glyphs_of(figure, "Rect")
+        assert [renderer.glyph.fill_alpha for renderer in rects] == pytest.approx(
+            [0.2, 0.6]
+        )
+        assert [renderer.glyph.line_alpha for renderer in rects] == pytest.approx(
+            [0.2, 0.6]
+        )
+        assert [
+            renderer.data_source.data["width"][0] for renderer in rects
+        ] == pytest.approx([2.0 * 0.85, 4.0 * 0.85])
+
+    def test_box_constant_alpha_and_width_channels_apply_to_every_box(self):
+        data = pd.DataFrame(
+            {"x": ["A", "A", "B", "B"], "y": [1.0, 2.0, 3.0, 4.0]}
+        )
+        layers = one_layer(
+            GeomBox(),
+            x=data["x"],
+            y=data["y"],
+            alpha=0.4,
+            width=1.0,
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        rects = glyphs_of(figure, "Rect")
+        assert [renderer.glyph.fill_alpha for renderer in rects] == pytest.approx(
+            [0.4, 0.4]
+        )
+        assert [
+            renderer.data_source.data["width"][0] for renderer in rects
+        ] == pytest.approx([0.85, 0.85])
+
+    def test_box_smush_skips_dodged_series_with_no_rows(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A", "A", "B", "B", "B", "B"],
+                "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                "group": ["u", "u", "u", "u", "v", "v"],
+            }
+        )
+        layers = one_layer(
+            GeomBox(smush=True),
+            x=data["x"],
+            y=data["y"],
+            color=data["group"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        # A/v has no rows, so only A/u, B/u and B/v get a box.
+        assert len(glyphs_of(figure, "Rect")) == 3
+        assert [
+            renderer.data_source.data["x"][0]
+            for renderer in glyphs_of(figure, "Rect")
+        ] == pytest.approx([0.8, 1.8, 2.2])
+
+
+class TestViolinGlyph:
+    DATA = pd.DataFrame(
+        {
+            "x": ["A"] * 8 + ["B"] * 8,
+            "y": [1, 2, 3, 4, 5, 6, 7, 8] + [2, 3, 4, 5, 6, 7, 8, 9],
+        }
+    )
+
+    def test_violin_renders_closed_patches_with_median_lines(self):
+        layers = one_layer(
+            GeomViolin(show_medians=True),
+            x=self.DATA["x"],
+            y=self.DATA["y"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        patches = [renderer.data_source.data for renderer in glyphs_of(figure, "Patch")]
+        assert len(patches) == 2
+        for patch in patches:
+            assert patch["x"][0] == patch["x"][-1]
+            assert patch["y"][0] == patch["y"][-1]
+            center = (max(patch["x"]) + min(patch["x"])) / 2.0
+            assert max(patch["x"]) - center == pytest.approx(0.25)
+            assert min(patch["x"]) - center == pytest.approx(-0.25)
+
+        medians = segment_sources(figure)
+        assert len(medians) == 2
+        assert medians[0]["y0"] == pytest.approx([4.5])
+        assert medians[1]["y0"] == pytest.approx([5.5])
+
+    def test_violin_show_medians_false_omits_the_median_line(self):
+        layers = one_layer(
+            GeomViolin(show_medians=False),
+            x=self.DATA["x"],
+            y=self.DATA["y"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        assert len(glyphs_of(figure, "Patch")) == 2
+        assert glyphs_of(figure, "Segment") == []
+
+    def test_grouped_violin_uses_the_dodge_slot_half_width(self):
+        data = pd.DataFrame(
+            {
+                "x": ["A"] * 8 + ["B"] * 8,
+                "y": [1, 2, 3, 4, 5, 6, 7, 8] * 2,
+                "group": ["u", "u", "u", "u", "v", "v", "v", "v"] * 2,
+            }
+        )
+        layers = one_layer(
+            GeomViolin(show_medians=True),
+            x=data["x"],
+            y=data["y"],
+            color=data["group"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        patches = [renderer.data_source.data for renderer in glyphs_of(figure, "Patch")]
+        assert len(patches) == 4
+        centers = []
+        for patch in patches:
+            center = (max(patch["x"]) + min(patch["x"])) / 2.0
+            centers.append(center)
+            # total_width 0.8 over two series => slot 0.4 => max half-width 0.2
+            assert max(patch["x"]) - center == pytest.approx(0.2)
+        assert centers == pytest.approx([0.8, 1.2, 1.8, 2.2])
+
+        assert len(figure.legend) == 1
+        assert [
+            item.label.value for item in figure.legend[0].items
+        ] == ["u", "v"]
+
+    def test_violin_sort_mode_reorders_tick_labels(self):
+        layers = one_layer(
+            GeomViolin(sort_mode="reverse"),
+            x=self.DATA["x"],
+            y=self.DATA["y"],
+        )
+
+        figure = BokehRenderer().render(make_spec(layers=layers))
+
+        assert figure.xaxis[0].major_label_overrides == {1: "B", 2: "A"}

@@ -78,6 +78,31 @@ def _layer_geom_names(spec: FigureSpec) -> list[str]:
     return [layer.geom.name for layer in spec.layers]
 
 
+#: Geoms whose marks sit at numeric group positions rather than factor strings.
+_POSITIONAL_GEOMS = frozenset({"box", "violin"})
+
+
+def _positional_x(spec: FigureSpec) -> bool:
+    """Whether a statistical geom drives a numeric categorical x axis."""
+    return any(layer.geom.name in _POSITIONAL_GEOMS for layer in spec.layers)
+
+
+def _x_group_values(spec: FigureSpec) -> list:
+    """First-occurrence x values across all layers (numeric or categorical)."""
+    values: list = []
+    seen: set[str] = set()
+    for layer in spec.layers:
+        x = layer.visual_mapping.get("x")
+        if not isinstance(x, pd.Series):
+            continue
+        for value in x.dropna().unique().tolist():
+            key = str(value)
+            if key not in seen:
+                seen.add(key)
+                values.append(value)
+    return values
+
+
 def _categorical_x(spec: FigureSpec) -> list[str]:
     """First-occurrence x factors across all layers (empty when numeric)."""
     categorical = False
@@ -180,6 +205,12 @@ def _panel_spec(spec: FigureSpec, data: pd.DataFrame) -> FigureSpec:
 def _x_range(spec: FigureSpec, axis: Any) -> Any:
     """X range model for ``spec`` (``FactorRange``, ``Range1d``, or ``None``)."""
     factors = _categorical_x(spec)
+    if _positional_x(spec):
+        # Box/violin marks sit at numeric group positions 1..n, so the labels
+        # are installed as tick overrides instead of a categorical range.
+        count = len(factors) if factors else len(_x_group_values(spec))
+        if count:
+            return Range1d(start=0.5, end=count + 0.5)
     if factors:
         return FactorRange(
             factors=factors, range_padding=0.05, range_padding_units="percent"

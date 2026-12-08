@@ -12,6 +12,7 @@ from geofig_engine.core.channels import (
     SIZE_RAMP,
     resolve_alpha_values,
     resolve_color_values,
+    resolve_group_order,
     resolve_marker_values,
     resolve_size_values,
     resolve_style_values,
@@ -287,10 +288,49 @@ class TestResolveWidthValues:
             resolve_width_values("thick")
 
 
+class TestResolveGroupOrder:
+    def test_empty_input_returns_empty_list(self):
+        assert resolve_group_order(pd.Series([], dtype=object), "none", False) == []
+
+    def test_none_preserves_first_occurrence_order(self):
+        x = pd.Series(["B", "A", "B", "C"])
+        assert resolve_group_order(x, "none", False) == ["B", "A", "C"]
+
+    def test_forward_sorts_labels(self):
+        x = pd.Series(["B", "A", "C"])
+        assert resolve_group_order(x, "forward", False) == ["A", "B", "C"]
+
+    def test_reverse_sorts_labels_descending(self):
+        x = pd.Series(["B", "A", "C"])
+        assert resolve_group_order(x, "reverse", False) == ["C", "B", "A"]
+
+    def test_value_forward_orders_by_group_median(self):
+        x = pd.Series(["A", "A", "B", "B"])
+        y = pd.Series([9.0, 10.0, 1.0, 2.0])
+        assert resolve_group_order(x, "value_forward", False, y_series=y) == ["B", "A"]
+
+    def test_value_reverse_orders_by_group_median_descending(self):
+        x = pd.Series(["A", "A", "B", "B"])
+        y = pd.Series([9.0, 10.0, 1.0, 2.0])
+        assert resolve_group_order(x, "value_reverse", False, y_series=y) == ["A", "B"]
+
+    def test_value_modes_without_y_fall_back_to_first_occurrence(self):
+        x = pd.Series(["B", "A"])
+        assert resolve_group_order(x, "value_forward", False) == ["B", "A"]
+
+    def test_smush_flag_does_not_reorder_groups(self):
+        x = pd.Series(["B", "A", "B"])
+        assert resolve_group_order(x, "none", True) == ["B", "A"]
+
+
 class TestCoreModulesAreRendererFree:
     @pytest.mark.parametrize(
         "module_name",
-        ["geofig_engine.core.channels", "geofig_engine.core.legend"],
+        [
+            "geofig_engine.core.channels",
+            "geofig_engine.core.legend",
+            "geofig_engine.core.position",
+        ],
     )
     def test_no_renderer_or_matplotlib_import(self, module_name):
         module = __import__(module_name, fromlist=["__file__"])

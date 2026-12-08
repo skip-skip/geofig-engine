@@ -14,11 +14,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from bokeh.models import ColumnDataSource, Range1d
+from bokeh.models import ColumnDataSource, FixedTicker, Range1d
 
 from geofig_engine.core.channels import (
     resolve_alpha_values,
     resolve_color_values,
+    resolve_group_order,
     resolve_marker_values,
     resolve_size_values,
     resolve_style_values,
@@ -26,6 +27,13 @@ from geofig_engine.core.channels import (
 )
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.io.markers import DEFAULT_PALETTE
+from geofig_engine.renderers.bokeh.stats import (
+    DodgeSlot,
+    dodge_slot,
+    kde_values,
+    summarize,
+    violin_half_widths,
+)
 from geofig_engine.renderers.bokeh.util import (
     HOVER_CHANNELS,
     bokeh_extended_sampler,
@@ -172,6 +180,22 @@ def _first(values: Any, default: Any = None) -> Any:
     if isinstance(values, float) and pd.isna(values):
         return default
     return values
+
+
+def _first_in_mask(values: Any, mask: Any, default: Any) -> Any:
+    """First non-missing value of a resolved channel inside a boolean mask."""
+    if values is None:
+        return default
+    if isinstance(values, pd.Series):
+        subset = values[mask].to_numpy()
+    elif isinstance(values, np.ndarray):
+        subset = values[np.asarray(mask, dtype=bool)]
+    else:
+        return default if pd.isna(values) else values
+    for value in subset:
+        if not pd.isna(value):
+            return value
+    return default
 
 
 def _varies(values: Any) -> bool:
@@ -1176,6 +1200,294 @@ def render_rect(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> G
     return result
 
 
+# ---------------------------------------------------------------------------
+# box / violin
+# ---------------------------------------------------------------------------
+
+
+def _stat_labels(values: Any) -> Any:
+    """Stringify non-string x labels, matching the matplotlib group keying."""
+    return values.astype(str) if not pd.api.types.is_string_dtype(values) else values
+
+
+def _stat_entries(
+    layer_spec: LayerSpec,
+    x_labels: Any,
+    y: Any,
+    color: Any,
+    *,
+    min_n: int = 1,
+) -> tuple[list[tuple[Any, Any, np.ndarray, int, int, int]], list[str], list[str]]:
+    """Ordered per-mark groups shared by the box and violin handlers.
+
+    Returns ``(entries, tick_labels, series_names)`` where each entry is
+    ``(series_name, mask, values, group_center, series_index, n_series)``.
+    ``tick_labels`` are the x labels the matplotlib handlers put on the axis.
+    """
+    geom = layer_spec.geom
+    groups = resolve_group_order(
+        x_labels, geom.sort_mode, geom.smush, y_series=y
+    )
+    entries: list[tuple[Any, Any, np.ndarray, int, int, int]] = []
+    if color is not None and isinstance(color, pd.Series):
+        color_vals = color.astype(str)
+        series_names = list(color_vals.unique())
+        n_series = len(series_names)
+        for group_index, group in enumerate(groups):
+            center = group_index + 1
+            for series_index, series_name in enumerate(series_names):
+                mask = (x_labels == group) & (color_vals == series_name)
+                values = y[mask].dropna().to_numpy(dtype=float)
+                if geom.smush and values.size == 0:
+                    continue
+                if values.size < min_n:
+                    continue
+                entries.append(
+                    (series_name, mask, values, center, series_index, n_series)
+                )
+        return entries, [str(group) for group in groups], series_names
+
+    filtered: list = []
+    for group in groups:
+        mask = x_labels == group
+        values = y[mask].dropna().to_numpy(dtype=float)
+        if values.size < min_n:
+            continue
+        filtered.append(group)
+        entries.append((None, mask, values, len(filtered), 0, 1))
+    return entries, [str(group) for group in filtered], []
+
+
+def _set_group_axis(figure: Any, labels: list[str]) -> None:
+    """Label numeric group positions with their x labels (matplotlib xticks)."""
+    if not labels or not isinstance(figure.x_range, Range1d):
+        return
+    ticks = list(range(1, len(labels) + 1))
+    figure.xaxis[0].ticker = FixedTicker(ticks=ticks)
+    figure.xaxis[0].major_label_overrides = {
+        tick: label for tick, label in zip(ticks, labels)
+    }
+
+
+def _series_color_map(series_names: list[str]) -> dict[str, str]:
+    return {
+        name: DEFAULT_PALETTE[index % len(DEFAULT_PALETTE)]
+        for index, name in enumerate(series_names)
+    }
+
+
+def render_box(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
+    x = layer_spec.visual_mapping.get("x")
+    y = layer_spec.visual_mapping.get("y")
+    if x is None or y is None:
+        raise ValueError("GeomBox requires both x and y channels")
+
+    geom = layer_spec.geom
+    color = layer_spec.visual_mapping.get("color")
+    alpha = _resolved(layer_spec, "alpha", resolve_alpha_values)
+    width = _resolved(layer_spec, "width", resolve_width_values)
+
+    x_labels = _stat_labels(x)
+    entries, tick_labels, series_names = _stat_entries(
+        layer_spec, x_labels, y, color, min_n=geom.min_box_n
+    )
+    if not entries:
+        raise ValueError("No data groups with sufficient samples for GeomBox")
+
+    grouped = bool(series_names)
+    column = getattr(color, "name", None) if grouped else None
+    color_map = _series_color_map(series_names)
+    line_kwargs: dict[str, Any] = {
+        "line_color": "black",
+        "line_width": to_screen_width(0.5),
+    }
+
+    result = GeomResult()
+    legend_seen: set[str] = set()
+    for series_name, mask, values, center, series_index, n_series in entries:
+        slot = dodge_slot(center, series_index, n_series, geom.box_width)
+        summary = summarize(values)
+        width_value = float(_first_in_mask(width, mask, geom.box_width))
+        body_width = (
+            width_value / n_series * 0.85 if grouped else width_value * 0.85
+        )
+        half = body_width / 2.0
+        alpha_value = _first_in_mask(alpha, mask, None)
+
+        body_kwargs: dict[str, Any] = {
+            "fill_color": color_map.get(series_name, DEFAULT_PALETTE[0]),
+            "line_color": "black",
+            "line_width": to_screen_width(0.5),
+        }
+        if alpha_value is not None and not pd.isna(alpha_value):
+            body_kwargs["fill_alpha"] = float(alpha_value)
+            body_kwargs["line_alpha"] = float(alpha_value)
+
+        legend_kwargs: dict[str, Any] = {}
+        if grouped and series_name not in legend_seen:
+            legend_seen.add(series_name)
+            legend_kwargs = {
+                "column": column,
+                "label": series_name,
+                "channel": "color",
+            }
+
+        result.add(
+            figure.rect(
+                x=[slot.position],
+                y=[(summary.q1 + summary.q3) / 2.0],
+                width=[body_width],
+                height=[summary.q3 - summary.q1],
+                **body_kwargs,
+            ),
+            **legend_kwargs,
+        )
+        result.add(
+            figure.segment(
+                x0=[slot.position, slot.position],
+                y0=[summary.q1, summary.q3],
+                x1=[slot.position, slot.position],
+                y1=[summary.whisker_low, summary.whisker_high],
+                **line_kwargs,
+            )
+        )
+        result.add(
+            figure.segment(
+                x0=[slot.position - half, slot.position - half],
+                y0=[summary.whisker_low, summary.whisker_high],
+                x1=[slot.position + half, slot.position + half],
+                y1=[summary.whisker_low, summary.whisker_high],
+                **line_kwargs,
+            )
+        )
+        result.add(
+            figure.segment(
+                x0=[slot.position - half],
+                y0=[summary.median],
+                x1=[slot.position + half],
+                y1=[summary.median],
+                **line_kwargs,
+            )
+        )
+        if geom.showfliers and summary.fliers.size:
+            result.add(
+                figure.scatter(
+                    x=np.full(summary.fliers.size, slot.position),
+                    y=summary.fliers,
+                    marker="circle",
+                    size=to_screen_width(6.0),
+                    fill_color="black",
+                    line_color=None,
+                )
+            )
+        if geom.showmeans:
+            result.add(
+                figure.scatter(
+                    x=[slot.position],
+                    y=[summary.mean],
+                    marker="circle",
+                    size=to_screen_width(6.0),
+                    fill_color="black",
+                    line_color="black",
+                )
+            )
+        if geom.show_n:
+            result.add(
+                figure.text(
+                    x=[slot.position],
+                    y=[float(np.max(values))],
+                    text=[f"n={summary.n}"],
+                    text_align="center",
+                    text_baseline="bottom",
+                    text_font_size="7pt",
+                )
+            )
+
+    _set_group_axis(figure, tick_labels)
+    return result
+
+
+def render_violin(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
+    x = layer_spec.visual_mapping.get("x")
+    y = layer_spec.visual_mapping.get("y")
+    if x is None or y is None:
+        raise ValueError("GeomViolin requires both x and y channels")
+
+    geom = layer_spec.geom
+    color = layer_spec.visual_mapping.get("color")
+    alpha = _resolved(layer_spec, "alpha", resolve_alpha_values)
+
+    x_labels = _stat_labels(x)
+    entries, tick_labels, series_names = _stat_entries(
+        layer_spec, x_labels, y, color
+    )
+    grouped = bool(series_names)
+    column = getattr(color, "name", None) if grouped else None
+    color_map = _series_color_map(series_names)
+
+    result = GeomResult()
+    legend_seen: set[str] = set()
+    for series_name, mask, values, center, series_index, n_series in entries:
+        slot = (
+            dodge_slot(center, series_index, n_series, 0.8)
+            if grouped
+            else DodgeSlot(position=float(center), width=0.5)
+        )
+        coords, density = kde_values(values)
+        half_widths = violin_half_widths(density, slot.width)
+        position = slot.position
+        x_values = np.concatenate(
+            [
+                position + half_widths,
+                (position - half_widths)[::-1],
+                [position + half_widths[0]],
+            ]
+        )
+        y_values = np.concatenate([coords, coords[::-1], [coords[0]]])
+
+        alpha_value = _first_in_mask(alpha, mask, None)
+        body_kwargs: dict[str, Any] = {
+            "fill_color": color_map.get(series_name, DEFAULT_PALETTE[0]),
+            "line_color": "black",
+            "line_width": to_screen_width(0.5),
+        }
+        if alpha_value is not None and not pd.isna(alpha_value):
+            body_kwargs["fill_alpha"] = float(alpha_value)
+            body_kwargs["line_alpha"] = float(alpha_value)
+
+        legend_kwargs: dict[str, Any] = {}
+        if grouped and series_name not in legend_seen:
+            legend_seen.add(series_name)
+            legend_kwargs = {
+                "column": column,
+                "label": series_name,
+                "channel": "color",
+            }
+
+        result.add(
+            figure.patch(
+                x=x_values.tolist(), y=y_values.tolist(), **body_kwargs
+            ),
+            **legend_kwargs,
+        )
+
+        if geom.show_medians:
+            median_half = slot.width * 0.25
+            result.add(
+                figure.segment(
+                    x0=[position - median_half],
+                    y0=[float(np.median(values))],
+                    x1=[position + median_half],
+                    y1=[float(np.median(values))],
+                    line_color="black",
+                    line_width=to_screen_width(0.5),
+                )
+            )
+
+    _set_group_axis(figure, tick_labels)
+    return result
+
+
 _GEOM_HANDLERS = {
     "point": render_point,
     "line": render_line,
@@ -1186,6 +1498,8 @@ _GEOM_HANDLERS = {
     "polygon": render_polygon,
     "text": render_text,
     "errorbar": render_errorbar,
+    "box": render_box,
+    "violin": render_violin,
     "abline": render_abline,
     "hspan": render_hspan,
     "vspan": render_vspan,
@@ -1199,6 +1513,7 @@ __all__ = [
     "render_abline",
     "render_area",
     "render_bar",
+    "render_box",
     "render_errorbar",
     "render_function_line",
     "render_hspan",
@@ -1209,5 +1524,6 @@ __all__ = [
     "render_ribbon",
     "render_step_line",
     "render_text",
+    "render_violin",
     "render_vspan",
 ]
