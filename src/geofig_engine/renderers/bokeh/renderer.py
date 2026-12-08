@@ -1,31 +1,41 @@
-"""Bokeh renderer for FigEngine (Phase 26.2 cartesian geoms).
+"""Bokeh renderer for FigEngine (Phase 26.3 facets and native legends).
 
 Consumes fully resolved :class:`~geofig_engine.core.spec.FigureSpec` objects and
 draws them with Bokeh glyph methods. The module-level Bokeh imports are the
 optional-dependency gate for ``renderers.get_renderer("bokeh")``;
 ``geofig_engine.renderers`` never imports this package eagerly, so a core
 install does not need Bokeh.
+
+Faceted specs return a :class:`bokeh.models.GridPlot` of panels (one
+:class:`bokeh.plotting.figure` per facet group) sharing ranges where the facet
+``scales`` declaration asks for it. Categorical split layers contribute native
+:class:`bokeh.models.Legend` models through
+:mod:`geofig_engine.renderers.bokeh.legend`.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import math
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from bokeh.embed import file_html
+from bokeh.layouts import gridplot
 from bokeh.models import FactorRange, Range1d
 from bokeh.plotting import figure as bokeh_figure
 from bokeh.resources import CDN, INLINE
 
 from geofig_engine.core.axis import parse_axis_settings
 from geofig_engine.core.coord import CoordCartesian, CoordFixed, CoordFlipped
+from geofig_engine.core.facet import FacetNull, FacetWrap, facet_panels
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
 from geofig_engine.renderers.base import BaseRenderer
 from geofig_engine.renderers.bokeh.handlers import _GEOM_HANDLERS
+from geofig_engine.renderers.bokeh.legend import build_legends
 from geofig_engine.renderers.bokeh.util import hover_tool
 
 #: Defaults mirroring matplotlib ``rcParams`` so both backends look alike.
@@ -141,6 +151,61 @@ def _padded(extent: tuple[float, float] | None) -> tuple[float, float] | None:
     return low - pad, high + pad
 
 
+def _filter_series(value: Any, rows: pd.Index, all_rows: pd.Index) -> Any:
+    """Crop a base-frame series to a facet panel's rows (stat series pass through)."""
+    if isinstance(value, pd.Series):
+        if value.index.difference(all_rows).empty:
+            return value.loc[value.index.intersection(rows)]
+        return value
+    return value
+
+
+def _panel_spec(spec: FigureSpec, data: pd.DataFrame) -> FigureSpec:
+    """Replace ``spec.data`` with a panel subset and crop its channel series."""
+    rows = data.index
+    all_rows = spec.data.index
+    layers = [
+        dataclasses.replace(
+            layer,
+            visual_mapping={
+                key: _filter_series(value, rows, all_rows)
+                for key, value in layer.visual_mapping.items()
+            },
+        )
+        for layer in spec.layers
+    ]
+    return dataclasses.replace(spec, data=data, layers=layers)
+
+
+def _x_range(spec: FigureSpec, axis: Any) -> Any:
+    """X range model for ``spec`` (``FactorRange``, ``Range1d``, or ``None``)."""
+    factors = _categorical_x(spec)
+    if factors:
+        return FactorRange(
+            factors=factors, range_padding=0.05, range_padding_units="percent"
+        )
+    xlim = axis.xlim
+    if isinstance(spec.coord, CoordFlipped):
+        xlim = axis.ylim
+    if xlim is None:
+        xlim = _padded(_numeric_extent(spec, ("x", "xmin", "xmax")))
+    if xlim is None:
+        return None
+    return Range1d(start=float(xlim[0]), end=float(xlim[1]))
+
+
+def _y_range(spec: FigureSpec, axis: Any) -> Any:
+    """Y range model for ``spec`` (``Range1d`` or ``None``)."""
+    ylim = axis.ylim
+    if isinstance(spec.coord, CoordFlipped):
+        ylim = axis.xlim
+    if ylim is None:
+        ylim = _padded(_numeric_extent(spec, ("y", "ymin", "ymax")))
+    if ylim is None:
+        return None
+    return Range1d(start=float(ylim[0]), end=float(ylim[1]))
+
+
 class BokehRenderer(BaseRenderer):
     """Bokeh backend for cartesian FigureSpec objects."""
 
@@ -192,20 +257,152 @@ class BokehRenderer(BaseRenderer):
         spec = self._apply_coord_transform(spec)
 
         axis = parse_axis_settings(spec.settings, spec.coord)
-        settings = spec.settings or {}
-        options = settings.get("bokeh") or {}
+        options = (spec.settings or {}).get("bokeh") or {}
 
+        if not isinstance(spec.facet, FacetNull):
+            return self._render_faceted(spec, axis, options)
+
+        return self._render_panel(
+            spec,
+            spec,
+            axis,
+            options,
+            x_range=_x_range(spec, axis),
+            y_range=_y_range(spec, axis),
+        )
+
+    def _render_panel(
+        self,
+        spec: FigureSpec,
+        panel_spec: FigureSpec,
+        axis: Any,
+        options: dict[str, Any],
+        *,
+        panel_title: str | None = None,
+        x_range: Any = None,
+        y_range: Any = None,
+    ) -> Any:
+        """Render one panel figure: glyph dispatch, axis format, native legends."""
+        figure = self._build_figure(
+            spec,
+            panel_spec,
+            axis,
+            options,
+            panel_title=panel_title,
+            x_range=x_range,
+            y_range=y_range,
+        )
+
+        results = []
+        for index, layer in enumerate(panel_spec.layers):
+            order = layer.zorder if layer.zorder is not None else (10 + index)
+            handler = _GEOM_HANDLERS[layer.geom.name]
+            results.append(handler(figure, layer, order, coord=panel_spec.coord))
+
+        self._apply_axis_format(figure, spec, axis, panel_title=panel_title)
+        for legend in build_legends(results, spec.settings):
+            figure.add_layout(legend, "right")
+        return figure
+
+    def _render_faceted(
+        self, spec: FigureSpec, axis: Any, options: dict[str, Any]
+    ) -> Any:
+        """Lay out facet panels in a ``GridPlot`` with shared ranges per ``scales``."""
+        facet = spec.facet
+        data = spec.data
+        panels = facet_panels(facet, data)
+        if not panels:
+            raise ValueError("Facet produced zero panels")
+
+        if isinstance(facet, FacetWrap):
+            ncol = facet.params.get("ncol", 0) or min(len(panels), 3)
+            nrow = facet.params.get("nrow", 0) or math.ceil(len(panels) / ncol)
+            grid: list[list[tuple[pd.DataFrame, dict[str, Any]] | None]] = [
+                [None] * ncol for _ in range(nrow)
+            ]
+            for index, item in enumerate(panels):
+                grid[index // ncol][index % ncol] = item
+            nrow, ncol = len(grid), len(grid[0]) if grid else 0
+        else:
+            row_key = facet.params["row"]
+            col_key = facet.params["col"]
+            row_values = sorted(data[row_key].unique())
+            col_values = sorted(data[col_key].unique())
+            row_index = {value: index for index, value in enumerate(row_values)}
+            col_index = {value: index for index, value in enumerate(col_values)}
+            grid = [[None] * len(col_values) for _ in range(len(row_values))]
+            for subset, ctx in panels:
+                grid[row_index[ctx[row_key]]][col_index[ctx[col_key]]] = (
+                    subset,
+                    ctx,
+                )
+            nrow, ncol = len(row_values), len(col_values)
+
+        scales = facet.scales
+        share_x = scales in ("fixed", "free_y")
+        share_y = scales in ("fixed", "free_x")
+        shared_x = _x_range(spec, axis) if share_x else None
+        shared_y = _y_range(spec, axis) if share_y else None
+
+        figures: list[list[Any | None]] = [[None] * ncol for _ in range(nrow)]
+        for row in range(nrow):
+            for col in range(ncol):
+                item = grid[row][col]
+                if item is None:
+                    continue
+                subset, ctx = item
+                panel_spec = _panel_spec(spec, subset)
+                figures[row][col] = self._render_panel(
+                    spec,
+                    panel_spec,
+                    axis,
+                    options,
+                    panel_title=", ".join(
+                        f"{key}={value}" for key, value in ctx.items()
+                    ),
+                    x_range=shared_x if share_x else _x_range(panel_spec, axis),
+                    y_range=shared_y if share_y else _y_range(panel_spec, axis),
+                )
+
+        return gridplot(
+            figures,
+            merge_tools=True,
+            sizing_mode=options.get("sizing_mode"),
+        )
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _canvas_size(
+        settings: dict[str, Any], options: dict[str, Any]
+    ) -> tuple[int, int]:
         figsize = settings.get("figsize", (10, 6))
         width = int(options.get("width", round(float(figsize[0]) * 96)))
         height = int(options.get("height", round(float(figsize[1]) * 96)))
+        return width, height
 
-        factors = _categorical_x(spec)
+    def _build_figure(
+        self,
+        spec: FigureSpec,
+        panel_spec: FigureSpec,
+        axis: Any,
+        options: dict[str, Any],
+        *,
+        panel_title: str | None = None,
+        x_range: Any = None,
+        y_range: Any = None,
+    ) -> Any:
+        settings = spec.settings or {}
+        width, height = self._canvas_size(settings, options)
+        factors = _categorical_x(panel_spec)
         x_axis_type, y_axis_type = self._axis_types(spec, axis, factors)
 
         figure_kwargs: dict[str, Any] = {
             "width": width,
             "height": height,
-            "title": axis.title or None,
+            "title": panel_title or axis.title or None,
             "tools": options.get("tools", _DEFAULT_TOOLS),
             "sizing_mode": options.get("sizing_mode"),
         }
@@ -213,35 +410,21 @@ class BokehRenderer(BaseRenderer):
             figure_kwargs["x_axis_type"] = x_axis_type
         if y_axis_type is not None:
             figure_kwargs["y_axis_type"] = y_axis_type
-        if factors:
-            # Build the FactorRange at construction so Bokeh also picks the
-            # matching CategoricalScale/CategoricalAxis.
-            figure_kwargs["x_range"] = FactorRange(
-                factors=factors, range_padding=0.05, range_padding_units="percent"
-            )
-        figure = bokeh_figure(**figure_kwargs)
+        if x_range is not None:
+            # Built at construction so Bokeh also picks the matching
+            # CategoricalScale/CategoricalAxis for a FactorRange.
+            figure_kwargs["x_range"] = x_range
+        if y_range is not None:
+            figure_kwargs["y_range"] = y_range
 
+        figure = bokeh_figure(**figure_kwargs)
         if isinstance(spec.coord, CoordFixed):
             figure.match_aspect = True
-
-        if not factors:
-            self._apply_ranges(figure, spec, axis)
 
         hover = hover_tool(spec, settings)
         if hover is not None:
             figure.add_tools(hover)
-
-        for index, layer in enumerate(spec.layers):
-            order = layer.zorder if layer.zorder is not None else (10 + index)
-            handler = _GEOM_HANDLERS[layer.geom.name]
-            handler(figure, layer, order, coord=spec.coord)
-
-        self._apply_axis_format(figure, spec, axis)
         return figure
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
 
     @staticmethod
     def _axis_types(
@@ -266,22 +449,13 @@ class BokehRenderer(BaseRenderer):
         return resolve(xscale, "x"), resolve(yscale, "y")
 
     @staticmethod
-    def _apply_ranges(figure: Any, spec: FigureSpec, axis: Any) -> None:
-        xlim = axis.xlim
-        ylim = axis.ylim
-        if isinstance(spec.coord, CoordFlipped):
-            xlim, ylim = ylim, xlim
-        if xlim is None:
-            xlim = _padded(_numeric_extent(spec, ("x", "xmin", "xmax")))
-        if ylim is None:
-            ylim = _padded(_numeric_extent(spec, ("y", "ymin", "ymax")))
-        if xlim is not None:
-            figure.x_range = Range1d(start=float(xlim[0]), end=float(xlim[1]))
-        if ylim is not None:
-            figure.y_range = Range1d(start=float(ylim[0]), end=float(ylim[1]))
-
-    @staticmethod
-    def _apply_axis_format(figure: Any, spec: FigureSpec, axis: Any) -> None:
+    def _apply_axis_format(
+        figure: Any,
+        spec: FigureSpec,
+        axis: Any,
+        *,
+        panel_title: str | None = None,
+    ) -> None:
         xlabel = axis.xlabel if axis.xlabel is not None else _channel_label(spec, "x")
         ylabel = axis.ylabel if axis.ylabel is not None else _channel_label(spec, "y")
         if isinstance(spec.coord, CoordFlipped):
@@ -300,7 +474,13 @@ class BokehRenderer(BaseRenderer):
                 figure.xgrid.grid_line_color = None
                 figure.ygrid.grid_line_color = None
 
-        if axis.title:
+        if panel_title:
+            figure.title.text = panel_title
+            figure.title.text_font_size = (
+                f"{axis.resolve_fontsize('facet_title'):g}pt"
+            )
+        elif axis.title:
+            figure.title.text = axis.title
             figure.title.text_font_size = (
                 f"{axis.resolve_fontsize('title'):g}pt"
             )

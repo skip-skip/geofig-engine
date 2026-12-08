@@ -17,6 +17,32 @@ from geofig_engine.core.dataset import Dataset
 from geofig_engine.core.dimension_selector import DimensionSelector
 
 
+def facet_panels(
+    facet: "Facet", data: pd.DataFrame
+) -> list[tuple[pd.DataFrame, dict[str, Any]]]:
+    """Split ``data`` into facet panels.
+
+    Renderer-free so matplotlib and Bokeh split and order panels identically:
+    ``FacetNull`` (or a facet whose ``by`` columns are absent from ``data``)
+    and empty frames yield one panel; otherwise groups follow
+    ``groupby(list(facet.by), sort=True)`` in sorted key order.
+    """
+    if isinstance(facet, FacetNull) or not data.columns.intersection(facet.by).any():
+        return [(data, {})]
+    # Empty frames yield no groupby groups - fall back to a single empty
+    # panel (parity with the no-facet empty-dataset path) instead of
+    # "Facet produced zero panels".
+    if data.empty:
+        return [(data, {})]
+    panels: list[tuple[pd.DataFrame, dict[str, Any]]] = []
+    grouped = data.groupby(list(facet.by), sort=True)
+    for keys, subset in grouped:
+        keys_tuple = keys if isinstance(keys, tuple) else (keys,)
+        ctx = dict(zip(facet.by, keys_tuple))
+        panels.append((subset, ctx))
+    return panels
+
+
 @dataclass(frozen=True)
 class Facet:
     name: str

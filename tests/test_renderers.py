@@ -14,7 +14,7 @@ import pytest
 
 from geofig_engine.core.channels import SIZE_RAMP, resolve_alpha_values, resolve_style_values, resolve_width_values
 from geofig_engine.core.coord import CoordCartesian, CoordFlipped, CoordFixed, CoordGeo, CoordPolar, CoordTriaxis
-from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
+from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap, facet_panels
 from geofig_engine.core.geom import Geom, GeomAbline, GeomArea, GeomBar, GeomBoundary, GeomBox, GeomErrorbar, GeomFunctionLine, GeomHSpan, GeomImageInset, GeomLabel, GeomLine, GeomPoint, GeomPolygon, GeomRect, GeomRibbon, GeomSitePoint, GeomStepLine, GeomText, GeomViolin, GeomVSpan
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.spec import FigureSpec
@@ -1706,6 +1706,34 @@ class TestMatplotlibRendererFacet:
         for ax in fig.axes:
             n_pts = sum(len(coll.get_offsets()) for coll in ax.collections)
             assert n_pts == 2
+
+    def test_facet_panels_match_rendered_axes_titles(self):
+        renderer = MatplotlibRenderer()
+        data = pd.DataFrame(
+            {"x": [1, 2, 3, 4], "y": [5, 6, 7, 8], "g": ["B", "A", "B", "A"]}
+        )
+        facet = FacetWrap(by="g")
+        spec = FigureSpec(
+            data=data,
+            mappings={},
+            settings={"figsize": (6, 3)},
+            context={},
+            template_name="custom",
+            facet=facet,
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={"x": data["x"], "y": data["y"]},
+                ),
+            ],
+        )
+        fig = renderer.render(spec)
+        expected = [
+            ", ".join(f"{key}={value}" for key, value in ctx.items())
+            for _, ctx in facet_panels(facet, data)
+        ]
+        assert [ax.get_title() for ax in fig.axes] == expected
 
     def test_facet_wrap_fixed_scales(self):
         renderer = MatplotlibRenderer()

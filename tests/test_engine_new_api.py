@@ -816,6 +816,37 @@ class TestBuildTemplateSpecs:
         assert html_path.exists()
         assert "<html" in html_path.read_text(encoding="utf-8")
 
+    def test_render_template_faceted_bokeh_returns_gridplot(self, tmp_path):
+        pytest.importorskip("bokeh")
+        from bokeh.models import GridPlot
+
+        from geofig_engine.core.facet import FacetWrap
+
+        frame = make_dataset().dataframe
+        template = bivariate(mapping={"x": "x", "y": "y", "color": "group"})
+        facet = FacetWrap(by="group")
+
+        figures = engine_api.render_template(
+            frame,
+            template,
+            renderer_name="bokeh",
+            facet=facet,
+        )
+
+        assert len(figures) == 1
+        assert isinstance(figures[0], GridPlot)
+        assert len(figures[0].children) == len(frame["group"].unique())
+
+        saved = engine_api.render_template(
+            frame,
+            template,
+            renderer_name="bokeh",
+            facet=facet,
+            savedir=tmp_path,
+        )
+        assert len(saved) == 1
+        assert [path.name for path in tmp_path.iterdir()] == ["001.html"]
+
     @pytest.mark.parametrize("key", ["piper", "stiff"])
     def test_capability_restrictions_come_from_declared_metadata(self, key):
         frame = make_dataset().dataframe

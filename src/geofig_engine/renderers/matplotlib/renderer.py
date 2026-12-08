@@ -26,7 +26,7 @@ from geofig_engine.core.coord import (
     CoordPolar,
     CoordTriaxis,
 )
-from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap
+from geofig_engine.core.facet import FacetGrid, FacetNull, FacetWrap, facet_panels
 from geofig_engine.core.layer import LayerSpec
 from geofig_engine.core.link import LinkTransform, label_rotation
 from geofig_engine.core.secondary_axis import parse_secondary_settings
@@ -106,23 +106,6 @@ def _filter_series(val, rows, all_rows):
         # dendrogram linkage layout): keep alignment; not index-filterable.
         return val
     return val
-
-
-def _facet_panels(facet, data):
-    if isinstance(facet, FacetNull) or not data.columns.intersection(facet.by).any():
-        return [(data, {})]
-    # Empty frames yield no groupby groups — fall back to a single empty
-    # panel (parity with the no-facet empty-dataset path) instead of
-    # "Facet produced zero panels".
-    if data.empty:
-        return [(data, {})]
-    panels = []
-    grouped = data.groupby(list(facet.by), sort=True)
-    for keys, subset in grouped:
-        keys_tuple = keys if isinstance(keys, tuple) else (keys,)
-        ctx = dict(zip(facet.by, keys_tuple))
-        panels.append((subset, ctx))
-    return panels
 
 
 # ---------------------------------------------------------------------------
@@ -1456,7 +1439,7 @@ class MatplotlibRenderer(BaseRenderer):
         figsize = spec.settings.get("figsize", (10, 6))
         facet = spec.facet
         data = spec.data
-        panels = _facet_panels(facet, data)
+        panels = facet_panels(facet, data)
 
         if not panels:
             raise ValueError("Facet produced zero panels")

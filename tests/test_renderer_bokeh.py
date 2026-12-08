@@ -11,6 +11,7 @@ from bokeh.core.enums import MarkerType
 from bokeh.models import (
     DatetimeAxis,
     FactorRange,
+    GridPlot,
     HoverTool,
     LogAxis,
     Range1d,
@@ -25,6 +26,7 @@ from geofig_engine.core.coord import (
     CoordPolar,
     CoordTriaxis,
 )
+from geofig_engine.core.facet import FacetGrid, FacetWrap
 from geofig_engine.core.geom import (
     GeomAbline,
     GeomArea,
@@ -592,3 +594,292 @@ class TestUnsupportedSurface:
         renderer = BokehRenderer()
         assert renderer.supports(make_spec(coord=CoordFlipped())) is True
         assert renderer.supports(make_spec(coord=CoordFixed(1.0))) is True
+
+
+def facet_spec(facet, data, *, color=None, settings=None) -> FigureSpec:
+    mapping = {"x": data["x"], "y": data["y"]}
+    if color is not None:
+        mapping["color"] = data[color]
+    return FigureSpec(
+        data=data,
+        mappings={},
+        settings=settings or {},
+        context={},
+        template_name="custom",
+        facet=facet,
+        layers=[
+            LayerSpec(
+                geom=GeomPoint(),
+                stat=StatIdentity(),
+                visual_mapping=mapping,
+            )
+        ],
+    )
+
+
+def grid_cells(grid) -> dict[tuple[int, int], object]:
+    return {(row, col): figure for figure, row, col in grid.children}
+
+
+def grid_figures(grid) -> list:
+    return [figure for figure, _, _ in grid.children]
+
+
+class TestFacets:
+    DATA = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0, 4.0],
+            "y": [1.0, 2.0, 3.0, 4.0],
+            "group": ["B", "A", "B", "A"],
+            "panel": ["P", "Q", "P", "Q"],
+        }
+    )
+
+    def test_facet_wrap_defaults_to_one_row_and_one_panel_per_group(self):
+        grid = BokehRenderer().render(
+            facet_spec(FacetWrap(by="group"), self.DATA)
+        )
+        assert isinstance(grid, GridPlot)
+        cells = grid_cells(grid)
+        assert sorted(cells) == [(0, 0), (0, 1)]
+        assert [cells[(0, index)].title.text for index in range(2)] == [
+            "group=A",
+            "group=B",
+        ]
+
+    def test_facet_wrap_ncol_sets_grid_dimensions_and_leaves_gaps_empty(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0] * 5,
+                "y": [1.0] * 5,
+                "group": ["A", "B", "C", "D", "E"],
+            }
+        )
+        grid = BokehRenderer().render(
+            facet_spec(FacetWrap(by="group", ncol=3), data)
+        )
+        cells = grid_cells(grid)
+        assert sorted(cells) == [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]
+        assert (1, 2) not in cells
+
+    def test_facet_wrap_nrow_places_panels_column_major(self):
+        grid = BokehRenderer().render(
+            facet_spec(FacetWrap(by="group", ncol=1, nrow=2), self.DATA)
+        )
+        cells = grid_cells(grid)
+        assert cells[(0, 0)].title.text == "group=A"
+        assert cells[(1, 0)].title.text == "group=B"
+
+    def test_facet_grid_places_panels_at_sorted_cells_and_skips_missing(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0],
+                "y": [1.0, 2.0, 3.0],
+                "group": ["A", "A", "B"],
+                "panel": ["P", "Q", "P"],
+            }
+        )
+        grid = BokehRenderer().render(
+            facet_spec(FacetGrid(row="group", col="panel"), data)
+        )
+        cells = grid_cells(grid)
+        assert set(cells) == {(0, 0), (0, 1), (1, 0)}
+        assert cells[(0, 0)].title.text == "group=A, panel=P"
+        assert cells[(0, 1)].title.text == "group=A, panel=Q"
+        assert cells[(1, 0)].title.text == "group=B, panel=P"
+
+    def test_panel_titles_join_the_facet_context(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0, 4.0],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "group": ["B", "A", "B", "A"],
+                "panel": ["Q", "P", "P", "Q"],
+            }
+        )
+        grid = BokehRenderer().render(
+            facet_spec(FacetGrid(row="group", col="panel"), data)
+        )
+        assert [figure.title.text for figure in grid_figures(grid)] == [
+            "group=A, panel=P",
+            "group=A, panel=Q",
+            "group=B, panel=P",
+            "group=B, panel=Q",
+        ]
+
+    @pytest.mark.parametrize(
+        ("scales", "share_x", "share_y"),
+        [
+            ("fixed", True, True),
+            ("free_y", True, False),
+            ("free_x", False, True),
+            ("free", False, False),
+        ],
+    )
+    def test_scales_share_ranges_by_object_identity(
+        self, scales, share_x, share_y
+    ):
+        grid = BokehRenderer().render(
+            facet_spec(FacetWrap(by="group", scales=scales), self.DATA)
+        )
+        first, second = grid_figures(grid)
+        assert (first.x_range is second.x_range) is share_x
+        assert (first.y_range is second.y_range) is share_y
+
+    def test_categorical_x_shares_one_factor_range(self):
+        data = pd.DataFrame(
+            {
+                "x": ["a", "b", "a", "b"],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "group": ["A", "A", "B", "B"],
+            }
+        )
+        grid = BokehRenderer().render(facet_spec(FacetWrap(by="group"), data))
+        first, second = grid_figures(grid)
+        assert isinstance(first.x_range, FactorRange)
+        assert first.x_range is second.x_range
+        assert list(first.x_range.factors) == ["a", "b"]
+
+    def test_faceted_panels_get_native_legends_for_independent_columns(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0, 4.0],
+                "y": [1.0, 2.0, 3.0, 4.0],
+                "group": ["A", "A", "B", "B"],
+                "kind": ["one", "two", "one", "two"],
+            }
+        )
+        grid = BokehRenderer().render(
+            facet_spec(FacetWrap(by="group"), data, color="kind")
+        )
+        for figure in grid_figures(grid):
+            assert [legend.title for legend in figure.legend] == ["kind"]
+            assert [
+                item.label.value for item in figure.legend[0].items
+            ] == ["one", "two"]
+
+
+class TestLegends:
+    DATA = pd.DataFrame(
+        {
+            "x": [1.0, 2.0, 3.0, 4.0],
+            "y": [1.0, 2.0, 3.0, 4.0],
+            "group": ["B", "A", "B", "A"],
+        }
+    )
+
+    def make(self, **settings) -> FigureSpec:
+        return make_spec(
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": self.DATA["x"],
+                        "y": self.DATA["y"],
+                        "color": self.DATA["group"],
+                    },
+                )
+            ],
+            settings=settings,
+        )
+
+    def test_categorical_color_produces_one_native_legend(self):
+        figure = BokehRenderer().render(self.make())
+        assert len(figure.legend) == 1
+        legend = figure.legend[0]
+        assert legend.title == "group"
+        assert [item.label.value for item in legend.items] == ["B", "A"]
+
+    def test_legend_items_reference_split_renderers(self):
+        figure = BokehRenderer().render(self.make())
+        item_renderers = [
+            item.renderers[0] for item in figure.legend[0].items
+        ]
+        assert item_renderers == glyph_renderers(figure)
+        assert [renderer.name for renderer in item_renderers] == [
+            "group=B",
+            "group=A",
+        ]
+
+    def test_click_policy_defaults_to_mute(self):
+        figure = BokehRenderer().render(self.make())
+        assert figure.legend[0].click_policy == "mute"
+
+    @pytest.mark.parametrize("policy", ["hide", "none"])
+    def test_click_policy_comes_from_settings(self, policy):
+        figure = BokehRenderer().render(
+            self.make(bokeh={"legend_click": policy})
+        )
+        assert figure.legend[0].click_policy == policy
+
+    def test_invalid_click_policy_raises(self):
+        with pytest.raises(ValueError, match="mute.*hide.*none"):
+            BokehRenderer().render(
+                self.make(bokeh={"legend_click": "bogus"})
+            )
+
+    def test_legend_selection_false_disables_legends_but_keeps_split(self):
+        figure = BokehRenderer().render(self.make(legend=False))
+        assert list(figure.legend) == []
+        assert len(glyph_renderers(figure)) == 2
+
+    def test_legend_selection_limits_columns(self):
+        figure = BokehRenderer().render(self.make(legend="marker"))
+        assert list(figure.legend) == []
+        assert len(glyph_renderers(figure)) == 2
+
+    def test_marker_channel_produces_marker_legend(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0],
+                "y": [1.0, 2.0, 3.0],
+                "shape": ["A", "B", "A"],
+            }
+        )
+        spec = make_spec(
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "marker": data["shape"],
+                    },
+                )
+            ]
+        )
+        legend = BokehRenderer().render(spec).legend[0]
+        assert legend.title == "shape"
+        assert [item.label.value for item in legend.items] == ["A", "B"]
+        assert [item.renderers[0].glyph.marker for item in legend.items] == [
+            "circle",
+            "square",
+        ]
+
+    def test_legend_selection_filters_marker_column(self):
+        data = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0],
+                "y": [1.0, 2.0, 3.0],
+                "shape": ["A", "B", "A"],
+            }
+        )
+        spec = make_spec(
+            layers=[
+                LayerSpec(
+                    geom=GeomPoint(),
+                    stat=StatIdentity(),
+                    visual_mapping={
+                        "x": data["x"],
+                        "y": data["y"],
+                        "marker": data["shape"],
+                    },
+                )
+            ],
+            settings={"legend": "color"},
+        )
+        figure = BokehRenderer().render(spec)
+        assert list(figure.legend) == []
+        assert len(glyph_renderers(figure)) == 2

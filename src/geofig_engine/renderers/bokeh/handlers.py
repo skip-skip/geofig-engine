@@ -9,6 +9,7 @@ layer/group to an existing figure. Handlers never re-resolve data columns.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -44,6 +45,62 @@ _DEFAULT_BAR_WIDTH = 0.8
 
 #: matplotlib ``GeomStepLine.where`` -> Bokeh ``Step.mode``.
 _STEP_MODES = {"pre": "before", "post": "after", "mid": "center"}
+
+
+@dataclass
+class GeomResult:
+    """What a geom handler added to a figure.
+
+    ``groups`` maps a bound channel column to ``{category label: renderer}`` so
+    the native legend builder can pair first-occurrence labels with the glyph
+    renderer created for that category (split renderers get a stable ``name``).
+    ``channels`` records which visual channel (``color`` / ``marker`` /
+    ``style``) drives each column's split so legend selection can filter it.
+    """
+
+    renderers: list[Any] = field(default_factory=list)
+    groups: dict[str, dict[str, Any]] = field(default_factory=dict)
+    channels: dict[str, str] = field(default_factory=dict)
+
+    def add(
+        self,
+        renderer: Any,
+        *,
+        column: str | None = None,
+        label: Any = None,
+        channel: str | None = None,
+    ) -> Any:
+        self.renderers.append(renderer)
+        if column is not None and label is not None:
+            renderer.name = f"{column}={label}"
+            self.groups.setdefault(column, {})[str(label)] = renderer
+            if channel is not None:
+                self.channels.setdefault(column, channel)
+        return renderer
+
+
+def _group_labels(
+    layer_spec: LayerSpec, channel: str | None, resolved: Any
+) -> list[str]:
+    """Raw label for each resolved group, in ``_groups`` first-occurrence order.
+
+    One label per unique resolved value, taken from the raw value at that
+    group's first row, so a resolution that cycles (more categories than
+    markers/linestyles) still pairs each split renderer with one stable label.
+    """
+    if channel is None or not isinstance(resolved, pd.Series):
+        return []
+    raw = layer_spec.visual_mapping.get(channel)
+    if not isinstance(raw, pd.Series):
+        return []
+    labels: list[str] = []
+    seen: set[Any] = set()
+    for raw_value, resolved_value in zip(raw.to_numpy(), resolved.to_numpy()):
+        if pd.isna(resolved_value) or resolved_value in seen:
+            continue
+        seen.add(resolved_value)
+        labels.append(str(raw_value))
+    return labels
 
 
 # ---------------------------------------------------------------------------
@@ -287,14 +344,14 @@ def _resolved(layer_spec: LayerSpec, channel: str, resolver) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def render_point(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_point(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
         raise ValueError("GeomPoint requires both x and y channels")
     n = _length(layer_spec)
     if n == 0:
-        return []
+        return GeomResult()
 
     color = _resolved_color(layer_spec)
     marker = _resolved(layer_spec, "marker", resolve_marker_values)
@@ -304,9 +361,11 @@ def render_point(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> 
     resolved = {"marker": marker, "color": color}
     group_channel = _group_channel(resolved, ("marker", "color"))
     group_source = resolved.get(group_channel) if group_channel else None
+    labels = _group_labels(layer_spec, group_channel, group_source)
+    column = getattr(group_source, "name", None) if group_channel else None
 
-    renderers: list = []
-    for group, mask in _groups(group_source, n):
+    result = GeomResult()
+    for position, (group, mask) in enumerate(_groups(group_source, n)):
         data = _new_source(layer_spec, mask, x, y)
         if group_channel == "marker":
             marker_prop = bokeh_marker(group)
@@ -328,12 +387,13 @@ def render_point(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> 
             kwargs["size"] = size_prop
         if alpha_prop is not None:
             kwargs["fill_alpha"] = alpha_prop
-        renderers.append(
-            figure.scatter(
-                x="x", y="y", source=_finish_source(data), **kwargs
-            )
+        result.add(
+            figure.scatter(x="x", y="y", source=_finish_source(data), **kwargs),
+            column=column,
+            label=labels[position] if position < len(labels) else None,
+            channel=group_channel,
         )
-    return renderers
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -383,20 +443,23 @@ def _draw_varying_segments(
     style: Any,
     order: int,
     step: str | None = None,
-) -> list:
+) -> GeomResult:
     """Draw per-segment width/alpha/style lines as Bokeh ``Segment`` glyphs."""
     n = _length(layer_spec)
     full = np.ones(n, dtype=bool)
     x_arr = _coordinate_rows(x, full)
     y_arr = _coordinate_rows(y, full)
 
-    if isinstance(color, pd.Series) and _varies(color):
+    grouped = isinstance(color, pd.Series) and _varies(color)
+    column = getattr(color, "name", None) if grouped else None
+    raw_labels = _group_labels(layer_spec, "color", color) if grouped else []
+    if grouped:
         color_groups = _groups(color, n)
     else:
         color_groups = [(color, full)]
 
-    renderers: list = []
-    for group, mask in color_groups:
+    result = GeomResult()
+    for position, (group, mask) in enumerate(color_groups):
         indices = np.flatnonzero(mask)
         if len(indices) < 2:
             continue
@@ -452,16 +515,19 @@ def _draw_varying_segments(
                 [bokeh_linestyle(value) for value in segment_style], dtype=object
             )
             kwargs["line_dash"] = "g_style"
-        renderers.append(
+        result.add(
             figure.segment(
                 x0="x0", y0="y0", x1="x1", y1="y1",
                 source=ColumnDataSource(data=data), **kwargs,
-            )
+            ),
+            column=column,
+            label=raw_labels[position] if position < len(raw_labels) else None,
+            channel="color" if grouped else None,
         )
-    return renderers
+    return result
 
 
-def render_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
@@ -488,8 +554,12 @@ def render_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
     )
 
     grouped = isinstance(color, pd.Series) and _varies(color)
-    renderers: list = []
-    for group, mask in (_groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]):
+    column = getattr(color, "name", None) if grouped else None
+    labels = _group_labels(layer_spec, "color", color) if grouped else []
+    result = GeomResult()
+    for position, (group, mask) in enumerate(
+        _groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]
+    ):
         rows = np.flatnonzero(mask)
         if len(rows) < 2:
             continue
@@ -516,13 +586,16 @@ def render_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
             kwargs["line_alpha"] = float(alpha_value)
         if style_value is not None:
             kwargs["line_dash"] = style_value
-        renderers.append(
-            figure.line(x="x", y="y", source=_finish_source(data), **kwargs)
+        result.add(
+            figure.line(x="x", y="y", source=_finish_source(data), **kwargs),
+            column=column,
+            label=labels[position] if position < len(labels) else None,
+            channel="color" if grouped else None,
         )
-    return renderers
+    return result
 
 
-def render_step_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_step_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
@@ -550,8 +623,12 @@ def render_step_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None)
     )
 
     grouped = isinstance(color, pd.Series) and _varies(color)
-    renderers: list = []
-    for group, mask in (_groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]):
+    column = getattr(color, "name", None) if grouped else None
+    labels = _group_labels(layer_spec, "color", color) if grouped else []
+    result = GeomResult()
+    for position, (group, mask) in enumerate(
+        _groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]
+    ):
         data = _new_source(layer_spec, mask, x, y)
         kwargs: dict[str, Any] = {
             "line_color": (
@@ -564,10 +641,13 @@ def render_step_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None)
             kwargs["line_alpha"] = float(alpha_value)
         if style_value is not None:
             kwargs["line_dash"] = style_value
-        renderers.append(
-            figure.step(x="x", y="y", source=_finish_source(data), **kwargs)
+        result.add(
+            figure.step(x="x", y="y", source=_finish_source(data), **kwargs),
+            column=column,
+            label=labels[position] if position < len(labels) else None,
+            channel="color" if grouped else None,
         )
-    return renderers
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -588,7 +668,7 @@ def _stack_values(
     return frame["y"].to_numpy(), frame["bottom"].to_numpy()
 
 
-def render_bar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_bar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
@@ -609,8 +689,12 @@ def render_bar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> li
         top = heights + bottom
 
     grouped = isinstance(color, pd.Series) and _varies(color)
-    renderers: list = []
-    for group, mask in (_groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]):
+    column = getattr(color, "name", None) if grouped else None
+    labels = _group_labels(layer_spec, "color", color) if grouped else []
+    result = GeomResult()
+    for position_index, (group, mask) in enumerate(
+        _groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]
+    ):
         data = _new_source(layer_spec, mask, x, y)
         data["top"] = top[mask]
         data["bottom"] = bottom[mask]
@@ -635,13 +719,16 @@ def render_bar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> li
         }
         if alpha_prop is not None:
             kwargs["fill_alpha"] = alpha_prop
-        renderers.append(
+        result.add(
             figure.vbar(
                 x="x", top="top", bottom="bottom", width=width_prop,
                 source=_finish_source(data), **kwargs,
-            )
+            ),
+            column=column,
+            label=labels[position_index] if position_index < len(labels) else None,
+            channel="color" if grouped else None,
         )
-    return renderers
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -649,7 +736,7 @@ def render_bar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> li
 # ---------------------------------------------------------------------------
 
 
-def render_area(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_area(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
@@ -660,8 +747,12 @@ def render_area(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
     alpha = _resolved(layer_spec, "alpha", resolve_alpha_values)
 
     grouped = isinstance(color, pd.Series) and _varies(color)
-    renderers: list = []
-    for group, mask in (_groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]):
+    column = getattr(color, "name", None) if grouped else None
+    labels = _group_labels(layer_spec, "color", color) if grouped else []
+    result = GeomResult()
+    for position_index, (group, mask) in enumerate(
+        _groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]
+    ):
         data = _new_source(layer_spec, mask, x, y)
         if group is not None:
             data["g_color"] = np.full(int(mask.sum()), str(group), dtype=object)
@@ -673,15 +764,18 @@ def render_area(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
         kwargs: dict[str, Any] = {"fill_color": color_prop}
         if alpha_prop is not None:
             kwargs["fill_alpha"] = alpha_prop
-        renderers.append(
+        result.add(
             figure.varea(
                 x="x", y1=0, y2="y", source=_finish_source(data), **kwargs
-            )
+            ),
+            column=column,
+            label=labels[position_index] if position_index < len(labels) else None,
+            channel="color" if grouped else None,
         )
-    return renderers
+    return result
 
 
-def render_ribbon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_ribbon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     ymin = layer_spec.visual_mapping.get("ymin")
     ymax = layer_spec.visual_mapping.get("ymax")
@@ -700,12 +794,14 @@ def render_ribbon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) ->
     kwargs: dict[str, Any] = {"fill_color": _color_prop(color, data, mask)}
     if alpha_prop is not None:
         kwargs["fill_alpha"] = alpha_prop
-    return [
+    result = GeomResult()
+    result.add(
         figure.varea(
             x="x", y1="ymin", y2="ymax",
             source=_finish_source(data), **kwargs,
         )
-    ]
+    )
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -729,7 +825,7 @@ def _multipart_indices(x_values: np.ndarray, y_values: np.ndarray) -> list[np.nd
     return parts
 
 
-def render_polygon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_polygon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     if x is None or y is None:
@@ -739,8 +835,9 @@ def render_polygon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -
     full = np.ones(_length(layer_spec), dtype=bool)
     x_values = _coordinate_rows(x, full)
     y_values = _coordinate_rows(y, full)
+    result = GeomResult()
     if len(x_values) < 3:
-        return []
+        return result
 
     color = _resolved_color(layer_spec)
     alpha = _resolved(layer_spec, "alpha", resolve_alpha_values)
@@ -757,18 +854,17 @@ def render_polygon(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -
     if alpha_value is not None:
         kwargs["fill_alpha"] = float(alpha_value)
 
-    renderers: list = []
     for part in _multipart_indices(x_values, y_values):
         if len(part) < 3:
             continue
-        renderers.append(
+        result.add(
             figure.patch(
                 x=x_values[part].tolist(),
                 y=y_values[part].tolist(),
                 **kwargs,
             )
         )
-    return renderers
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -796,7 +892,7 @@ def _bbox_kwargs(bbox: Any) -> dict[str, Any]:
     return kwargs
 
 
-def render_text(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_text(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     label = layer_spec.visual_mapping.get("label")
@@ -811,8 +907,12 @@ def render_text(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
     bbox = layer_spec.visual_mapping.get("bbox")
 
     grouped = isinstance(color, pd.Series) and _varies(color)
-    renderers: list = []
-    for group, mask in (_groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]):
+    column = getattr(color, "name", None) if grouped else None
+    labels = _group_labels(layer_spec, "color", color) if grouped else []
+    result = GeomResult()
+    for position_index, (group, mask) in enumerate(
+        _groups(color, n) if grouped else [(color, np.ones(n, dtype=bool))]
+    ):
         data = _new_source(layer_spec, mask, x, y)
         data["text"] = np.array(
             [str(value) for value in _row_values(label, mask)], dtype=object
@@ -836,10 +936,13 @@ def render_text(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
             kwargs["text_alpha"] = alpha_prop
         kwargs.update(_bbox_kwargs(_first(bbox)))
 
-        renderers.append(
-            figure.text(x="x", y="y", text="text", source=_finish_source(data), **kwargs)
+        result.add(
+            figure.text(x="x", y="y", text="text", source=_finish_source(data), **kwargs),
+            column=column,
+            label=labels[position_index] if position_index < len(labels) else None,
+            channel="color" if grouped else None,
         )
-    return renderers
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -847,7 +950,7 @@ def render_text(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
 # ---------------------------------------------------------------------------
 
 
-def render_errorbar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_errorbar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     x = layer_spec.visual_mapping.get("x")
     y = layer_spec.visual_mapping.get("y")
     ymin = layer_spec.visual_mapping.get("ymin")
@@ -883,12 +986,13 @@ def render_errorbar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) 
         "x1": x_values,
         "y1": ymax_values,
     }
-    renderers = [
+    result = GeomResult()
+    result.add(
         figure.segment(
             x0="x0", y0="y0", x1="x1", y1="y1",
             source=ColumnDataSource(data=data), **line_kwargs,
         )
-    ]
+    )
 
     # The Bokeh caps are horizontal spans in x data units.
     capsize = _constant(width) if width is not None else 0.0
@@ -900,13 +1004,13 @@ def render_errorbar(figure: Any, layer_spec: LayerSpec, order: int, coord=None) 
             "y0": np.concatenate([ymin_values, ymax_values]),
             "y1": np.concatenate([ymin_values, ymax_values]),
         }
-        renderers.append(
+        result.add(
             figure.segment(
                 x0="x0", y0="y0", x1="x1", y1="y1",
                 source=ColumnDataSource(data=cap_data), **line_kwargs,
             )
         )
-    return renderers
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -939,7 +1043,7 @@ def _line_style_kwargs(layer_spec: LayerSpec, default_color: str = "black") -> d
     return kwargs
 
 
-def render_abline(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_abline(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     geom = layer_spec.geom
     x_min, x_max = _figure_x_range(figure)
     if geom.slope is not None:
@@ -951,15 +1055,17 @@ def render_abline(figure: Any, layer_spec: LayerSpec, order: int, coord=None) ->
 
     x_values = np.array([x_min, x_max])
     y_values = intercept + slope * x_values
-    return [
+    result = GeomResult()
+    result.add(
         figure.line(
             x=x_values.tolist(), y=y_values.tolist(),
             **_line_style_kwargs(layer_spec),
         )
-    ]
+    )
+    return result
 
 
-def render_function_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_function_line(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     func = layer_spec.geom.func
     if not func:
         raise ValueError("GeomFunctionLine requires a func expression")
@@ -982,12 +1088,14 @@ def render_function_line(figure: Any, layer_spec: LayerSpec, order: int, coord=N
             f"Failed to evaluate function expression: '{func}'"
         ) from exc
 
-    return [
+    result = GeomResult()
+    result.add(
         figure.line(
             x=x_values.tolist(), y=np.asarray(y_values, dtype=float).tolist(),
             **_line_style_kwargs(layer_spec),
         )
-    ]
+    )
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1008,33 +1116,33 @@ def _span_kwargs(layer_spec: LayerSpec) -> dict[str, Any]:
     return kwargs
 
 
-def render_hspan(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_hspan(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     ymin = layer_spec.visual_mapping.get("ymin")
     ymax = layer_spec.visual_mapping.get("ymax")
     if ymin is None or ymax is None:
         raise ValueError("GeomHSpan requires ymin and ymax channels")
 
     kwargs = _span_kwargs(layer_spec)
-    return [
-        figure.hspan(y=float(_first(value)), **kwargs)
-        for value in (ymin, ymax)
-    ]
+    result = GeomResult()
+    for value in (ymin, ymax):
+        result.add(figure.hspan(y=float(_first(value)), **kwargs))
+    return result
 
 
-def render_vspan(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_vspan(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     xmin = layer_spec.visual_mapping.get("xmin")
     xmax = layer_spec.visual_mapping.get("xmax")
     if xmin is None or xmax is None:
         raise ValueError("GeomVSpan requires xmin and xmax channels")
 
     kwargs = _span_kwargs(layer_spec)
-    return [
-        figure.vspan(x=float(_first(value)), **kwargs)
-        for value in (xmin, xmax)
-    ]
+    result = GeomResult()
+    for value in (xmin, xmax):
+        result.add(figure.vspan(x=float(_first(value)), **kwargs))
+    return result
 
 
-def render_rect(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> list:
+def render_rect(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> GeomResult:
     xmin = layer_spec.visual_mapping.get("xmin")
     xmax = layer_spec.visual_mapping.get("xmax")
     ymin = layer_spec.visual_mapping.get("ymin")
@@ -1055,7 +1163,8 @@ def render_rect(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
     if alpha_value is not None:
         kwargs["fill_alpha"] = float(alpha_value)
 
-    return [
+    result = GeomResult()
+    result.add(
         figure.rect(
             x=(x_low + x_high) / 2.0,
             y=(y_low + y_high) / 2.0,
@@ -1063,7 +1172,8 @@ def render_rect(figure: Any, layer_spec: LayerSpec, order: int, coord=None) -> l
             height=y_high - y_low,
             **kwargs,
         )
-    ]
+    )
+    return result
 
 
 _GEOM_HANDLERS = {
@@ -1085,6 +1195,7 @@ _GEOM_HANDLERS = {
 
 
 __all__ = [
+    "GeomResult",
     "render_abline",
     "render_area",
     "render_bar",

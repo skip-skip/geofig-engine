@@ -1,7 +1,13 @@
 import pandas as pd
 import pytest
 
-from geofig_engine.core.facet import Facet, FacetNull, FacetWrap, FacetGrid
+from geofig_engine.core.facet import (
+    Facet,
+    FacetNull,
+    FacetWrap,
+    FacetGrid,
+    facet_panels,
+)
 from geofig_engine.core.dataset import Dataset
 
 
@@ -96,3 +102,69 @@ class TestFacetGrid:
         f = FacetGrid(row="group", col="type")
         assert f.params["row"] == "group"
         assert f.params["col"] == "type"
+
+
+class TestFacetPanels:
+    def test_null_facet_returns_single_panel(self):
+        df = SIMPLE_DATA
+        panels = facet_panels(FacetNull(), df)
+        assert len(panels) == 1
+        assert panels[0][0] is df
+        assert panels[0][1] == {}
+
+    def test_missing_by_columns_fall_back_to_single_panel(self):
+        df = SIMPLE_DATA
+        panels = facet_panels(FacetWrap(by="absent"), df)
+        assert len(panels) == 1
+        assert panels[0][0] is df
+        assert panels[0][1] == {}
+
+    def test_empty_frame_returns_single_panel(self):
+        df = SIMPLE_DATA.iloc[0:0]
+        panels = facet_panels(FacetWrap(by="group"), df)
+        assert len(panels) == 1
+        assert panels[0][0] is df
+        assert panels[0][1] == {}
+
+    def test_wrap_panels_follow_sorted_group_order(self):
+        df = pd.DataFrame(
+            {"x": [1, 2, 3, 4], "y": [5, 6, 7, 8],
+             "group": ["B", "A", "B", "A"]}
+        )
+        panels = facet_panels(FacetWrap(by="group"), df)
+        assert [ctx["group"] for _, ctx in panels] == ["A", "B"]
+        assert [list(subset["group"]) for subset, _ in panels] == [
+            ["A", "A"],
+            ["B", "B"],
+        ]
+
+    def test_grid_panels_follow_sorted_key_order(self):
+        df = pd.DataFrame(
+            {
+                "x": [1, 2, 3, 4],
+                "y": [5, 6, 7, 8],
+                "row": ["B", "A", "B", "A"],
+                "col": ["Y", "X", "X", "Y"],
+            }
+        )
+        panels = facet_panels(FacetGrid(row="row", col="col"), df)
+        assert [(ctx["row"], ctx["col"]) for _, ctx in panels] == [
+            ("A", "X"),
+            ("A", "Y"),
+            ("B", "X"),
+            ("B", "Y"),
+        ]
+
+    def test_multi_column_wrap_context_matches_groupby_keys(self):
+        df = pd.DataFrame(
+            {"x": [1, 2, 3, 4], "y": [5, 6, 7, 8],
+             "group": ["B", "A", "B", "A"],
+             "type": ["Y", "X", "X", "Y"]}
+        )
+        panels = facet_panels(FacetWrap(by=("group", "type")), df)
+        assert [(ctx["group"], ctx["type"]) for _, ctx in panels] == [
+            ("A", "X"),
+            ("A", "Y"),
+            ("B", "X"),
+            ("B", "Y"),
+        ]
