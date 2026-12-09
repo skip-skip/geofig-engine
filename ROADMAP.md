@@ -816,7 +816,7 @@ optional-dependency gates, not warning-policy skips).
 
 ---
 
-## Phase 26 — Interactive Bokeh renderer backend (v0.9.0)
+## Phase 26 — Interactive Bokeh renderer backend (shipped in v0.9.0)
 
 `MatplotlibRenderer` was the only production backend, so every figure was a
 static image. This phase adds `BokehRenderer`, a second backend over the same

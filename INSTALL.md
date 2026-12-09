@@ -56,7 +56,7 @@ Recommended when the receiving machine will develop or run tests.
 ```powershell
 git clone https://github.com/skip-skip/geofig-engine.git
 cd geofig-engine
-git checkout geofig-engine-v0.8.4
+git checkout geofig-engine-v0.9.0
 
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -77,7 +77,7 @@ For runtime-only use, omit the extra:
 python -m pip install -e .
 ```
 
-The constraints file pins the versions validated with v0.8.4. Omit `-c
+The constraints file pins the versions validated with v0.9.0. Omit `-c
 constraints.txt` if the receiving platform needs different wheels.
 
 ## Install from a wheel
@@ -90,7 +90,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 python -m pip install --upgrade pip
-python -m pip install geofig_engine-0.8.4-py3-none-any.whl
+python -m pip install geofig_engine-0.9.0-py3-none-any.whl
 ```
 
 Add optional capabilities explicitly:
@@ -105,13 +105,13 @@ On a machine with internet access, download the wheel and all dependencies:
 
 ```powershell
 python -m pip download -r constraints.txt -d wheels
-python -m pip download geofig_engine==0.8.4 -d wheels
+python -m pip download geofig_engine==0.9.0 -d wheels
 ```
 
 Transfer `wheels/` to the target machine, then:
 
 ```powershell
-python -m pip install --no-index --find-links wheels geofig-engine==0.8.4
+python -m pip install --no-index --find-links wheels geofig-engine==0.9.0
 ```
 
 Include the optional packages in the download set if the `bokeh`, `geo`, or
@@ -157,13 +157,13 @@ python -c "import geofig_engine as g; print(g.__file__)"
 From a clean checkout at the release tag:
 
 ```powershell
-git archive --format=zip --prefix=geofig-engine-v0.8.4/ geofig-engine-v0.8.4 -o geofig-engine-v0.8.4-source.zip
+git archive --format=zip --prefix=geofig-engine-v0.9.0/ geofig-engine-v0.9.0 -o geofig-engine-v0.9.0-source.zip
 python -m build --outdir dist
 Get-FileHash dist\* | Select-Object Path, Hash
 ```
 
-Publish the source archive, `dist/geofig_engine-0.8.4-py3-none-any.whl`,
-`dist/geofig_engine-0.8.4.tar.gz`, and the checksums together.
+Publish the source archive, `dist/geofig_engine-0.9.0-py3-none-any.whl`,
+`dist/geofig_engine-0.9.0.tar.gz`, and the checksums together.
 
 For publishing to TestPyPI and PyPI with tokens stored in a local `.env` file,
 see [RELEASING.md](RELEASING.md).

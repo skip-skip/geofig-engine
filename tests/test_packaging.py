@@ -1,4 +1,4 @@
-"""Packaging metadata regressions for shareable v0.8.4 distributions."""
+"""Packaging metadata regressions for shareable v0.9.0 distributions."""
 
 from __future__ import annotations
 
