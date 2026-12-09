@@ -594,8 +594,16 @@ Renderer:
 ```
 
 Examples:
-- `MatplotlibRenderer`
+- `MatplotlibRenderer` (default backend; required dependency)
+- `BokehRenderer` (optional `[bokeh]` extra; returns Bokeh models and HTML
+  persistence)
 - `PlotlyRenderer` (future)
+
+`BokehRenderer` is renderer-only: it consumes the same resolved `FigureSpec`
+and returns Bokeh models (`Figure`, or `GridPlot` for facets). Panel,
+dashboards, widgets, and the Bokeh server are downstream concerns and are never
+imported here, so the backend respects the "no GUI" non-goal — the engine only
+writes a standalone HTML document when asked to persist.
 
 Belongs to the Matplotlib backend:
 
@@ -972,7 +980,10 @@ Rules:
 - implement `transform()` and optionally `invert()`
 
 ### Adding a new backend
-- implement `Renderer` interface
+- implement the `BaseRenderer` contract (`render`, optional `supports`,
+  `render_legend`, plus `default_suffix` / `save` for persistence)
+- register it in `renderers.get_renderer` / `available_renderers` (import it
+  lazily so a core install does not require the optional dependency)
 - handle all Geom types (or raise NotImplemented)
 
 ### Extending across packages

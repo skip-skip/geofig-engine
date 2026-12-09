@@ -1,12 +1,15 @@
 # API Reference — Renderers
 
 Renderers consume fully resolved [`FigureSpec`](core.md#layers--specs) objects
-and produce backend-specific visual artifacts. The engine dispatches to a
-renderer through [`BaseRenderer`](#baserenderer); the shipped matplotlib
-backend is [`MatplotlibRenderer`](#matplotlibrenderer).
+and produce backend-specific visual artifacts. The engine dispatches through
+[`BaseRenderer`](#baserenderer) and a lazy name registry; two backends ship:
+[`MatplotlibRenderer`](#matplotlibrenderer) (required dependency, PNG output)
+and [`BokehRenderer`](#bokehrenderer) (optional `[bokeh]` extra, HTML output).
 
 ```python
-from geofig_engine.renderers import BaseRenderer, MatplotlibRenderer
+from geofig_engine.renderers import (
+    BaseRenderer, MatplotlibRenderer, available_renderers, get_renderer,
+)
 from geofig_engine.renderers.matplotlib.legend import (
     LegendEntry, LegendGroup, LegendAccumulator,
     build_dimension_legend, render_legend_figure,
@@ -16,7 +19,10 @@ from geofig_engine.renderers.matplotlib.legend import (
 ## Contents
 
 - [BaseRenderer](#baserenderer)
+- [Renderer registry](#renderer-registry)
 - [MatplotlibRenderer](#matplotlibrenderer)
+- [BokehRenderer](#bokehrenderer)
+- [Column-bound channels](#column-bound-channels)
 - [Legend API](#legend-api)
 
 ---
@@ -43,6 +49,46 @@ Optional cleanup hook for stateful renderers; no-op by default.
 
 `supports(self, spec: FigureSpec) -> bool` — reports whether the renderer can
 handle a spec. Base returns `True`.
+
+### `default_suffix`
+
+`default_suffix: str = "png"` — the file extension (no leading dot) used by
+`save` and by `render_template(..., savedir=...)` persistence. A backend
+overrides it with the format it actually writes (`"html"` for Bokeh).
+
+### `save(figure, path, settings=None)`
+
+`save(self, figure: Any, path: str | Path, settings: dict[str, Any] | None = None) -> None`
+— writes one rendered figure in the renderer's own format. The base
+implementation raises `NotImplementedError`, so a new backend cannot silently
+write the wrong format; `settings` is the rendered spec's settings, which lets
+the backend read its own settings namespace without holding state.
+
+### `render_legend(legend_data, fontsize=9)`
+
+Optional. `render_template` calls it only when a renderer exposes it and skips
+the `legend.<suffix>` artifact when it returns `None`; backends with native
+per-figure legends (Bokeh) return `None`.
+
+---
+
+## Renderer registry
+
+```python
+from geofig_engine.renderers import available_renderers, get_renderer
+
+available_renderers()     # ["matplotlib", "bokeh"]
+get_renderer("bokeh")     # BokehRenderer, imported on demand
+```
+
+`available_renderers()` returns the accepted `renderer_name` spellings in
+registry order. `get_renderer(name)` instantiates one of them: `"matplotlib"`
+is always available, `"bokeh"` imports `renderers.bokeh` lazily (so a core
+install never loads Bokeh), and any other name raises `ValueError` listing the
+available names. A missing Bokeh installation raises `ImportError` naming
+`pip install geofig-engine[bokeh]` rather than a bare `ModuleNotFoundError`.
+The same registry backs `render_template(..., renderer_name=...)` and
+`FigureGenerator.render`.
 
 ---
 
@@ -91,13 +137,150 @@ figures[0].show()   # render_template returns list[Figure] (no specs/legend)
 
 ---
 
+## BokehRenderer
+
+```python
+class BokehRenderer(BaseRenderer)
+```
+
+The optional browser backend. It consumes the same resolved
+`FigureSpec`/`LayerSpec` contract as matplotlib and returns Bokeh models; it
+never imports Panel, assembles a dashboard, or runs a Bokeh server.
+
+The constructor takes no arguments; `get_renderer("bokeh")` builds one with the
+lazy import described below:
+
+```python
+from geofig_engine.renderers import get_renderer
+
+renderer = get_renderer("bokeh")   # imports renderers.bokeh on demand
+```
+
+### `render(spec)`
+
+`render(self, spec: FigureSpec) -> bokeh.plotting.figure.Figure | bokeh.layouts.GridPlot`
+— renders one spec. A spec without facets returns a single
+`bokeh.plotting.figure.Figure`; a faceted spec returns a `GridPlot` with one
+figure per panel, sharing ranges according to `facet.scales` (`"fixed"` shares
+both axes, `"free_y"` shares x, `"free_x"` shares y, `"free"` shares neither).
+
+Raises `NotImplementedError` for linked `spec.children`, for coords outside the
+supported set, and for geoms without a Bokeh handler; the message names the
+unsupported feature.
+
+### `supports(spec)`
+
+Returns `True` when the spec has at least one layer, no `children`, a supported
+coord, and a handler for every layer geom. It mirrors the `render` validation
+without raising.
+
+### Supported coords, geoms, and facets
+
+| Coord | Support |
+| --- | --- |
+| `CoordCartesian` | full |
+| `CoordFlipped` | full (labels and limits swap) |
+| `CoordFixed(ratio=1.0)` | full (`match_aspect`) |
+| `CoordFixed(ratio != 1.0)`, `CoordPolar`, `CoordTernary`, `CoordGeo` | matplotlib-only |
+
+Supported geoms: `point`, `line`, `step_line`, `bar`, `area`, `ribbon`,
+`polygon`, `text`, `errorbar`, `box`, `violin`, `abline`, `hspan`, `vspan`,
+`rect`, and `function_line`. `FacetWrap` and `FacetGrid` render; linked child
+axes do not. Contour, image-inset, and particle-overlay geoms stay on
+matplotlib.
+
+### `settings["bokeh"]`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `width` | `settings["figsize"][0] × 96` | Figure width in pixels. |
+| `height` | `settings["figsize"][1] × 96` | Figure height in pixels. |
+| `tools` | `"pan,wheel_zoom,box_zoom,reset,save"` | Toolbar tools passed to Bokeh. |
+| `hover` | `True` | `True` = tooltips for every bound channel; a list keeps only those channels; `False` disables the `HoverTool`. |
+| `legend_click` | `"mute"` | Native legend click policy: `"mute"`, `"hide"`, or `"none"`. Any other value raises `ValueError`. |
+| `sizing_mode` | `None` | Forwarded to `bokeh.plotting.figure` and `gridplot`. |
+| `resources` | `"cdn"` | HTML bundle used by `save`: `"cdn"` (small file), `"inline"` (embeds Bokeh JS/CSS), or `"server"` (falls back to CDN for the static document). |
+
+`settings["figsize"]` defaults to `(10, 6)` inches, so the default canvas is
+960 × 576 px; explicit `width`/`height` win over the `figsize` conversion.
+
+### Hover and native legends
+
+Every figure whose layers bind at least one channel column gets one `HoverTool`
+by default. Tooltips list the bound `color`, `marker`, `size`, `alpha`,
+`width`, `style`, and `label` columns in that order, using the source column
+label as the tooltip header. Opt out with
+`settings={"bokeh": {"hover": False}}`.
+
+A categorical `color`/`marker`/`style` layer splits into one glyph renderer per
+value, and the selected legend channels (the same `settings["legend"]` rules as
+matplotlib) become one native `bokeh.models.Legend` per column, in
+first-occurrence order. Clicking an item applies
+`settings["bokeh"]["legend_click"]` (mute by default). Continuous `alpha:` /
+`width:` scale blocks are matplotlib-only.
+
+### `save(figure, path, settings=None)`
+
+`default_suffix = "html"`. Writes one standalone HTML document through
+`bokeh.embed.file_html`, using the `resources` bundle and the document title
+from `settings["title"]` or the file stem. `render_template(..., savedir=...)`
+persists each figure as `NNN[_context].html` with the same zero-padded
+index/context naming as the matplotlib path, and writes no legend file. There
+is no PNG/PDF export and no Selenium/WebDriver dependency.
+
+### `render_legend(legend_data, fontsize=9)`
+
+Returns `None`: Bokeh legends are native to each figure, so `savedir` writes no
+separate `legend.html` artifact.
+
+### Conversions
+
+matplotlib expresses line widths in points and marker `s` as an **area** in
+points²; Bokeh wants screen units and a marker **diameter**:
+
+- width — `px = pt × 96/72` (`PT_TO_PX`);
+- marker size — `size_px = 2 · sqrt(area_pt² / π) × 96/72`;
+- font sizes — written as `"<pt>pt"` strings;
+- text angles — degrees (matplotlib `rotation`) converted to radians.
+
+### Example
+
+```python
+figs = render_template(frame, "bivariate",
+                       mapping={"x": "SiO2", "y": "Na2O"},
+                       renderer_name="bokeh", savedir="out")
+# figs[0] is a bokeh.plotting.figure.Figure; out/001.html
+```
+
+Panel consumes the returned models in downstream code; it is not an engine API
+and the package never imports it:
+
+```python
+# downstream code (not imported by geofig_engine)
+pn.pane.Bokeh(figs[0])
+```
+
+### Matplotlib-only surface
+
+Polar / ternary / geo coords, linked `children`, contour / image-inset /
+particle overlays, tick steps, `tick_labels`, `abs_ticks`, secondary scales,
+arrow annotations, label-rotation policies, and continuous `alpha`/`width`
+legend blocks stay on the matplotlib backend. Unsupported specs raise
+`NotImplementedError` naming the feature, and `supports()` returns `False` for
+them.
+
+---
+
 ## Column-bound channels
 
 `alpha` (number), `width` (number), `size` (marker area, point layers), and
 `style` (category) accept either a constant or a mapped column. Validation comes
 from the shared resolvers in
 [`geofig_engine.core.channels`](core.md#visual-channel-resolvers), so the plot
-and the legend agree on resolved values. Out-of-range `alpha` input is
+and the legend agree on resolved values. The implementation nouns below
+(`set_alpha`, `LineCollection`, `fill_between`, `Line2D`) name matplotlib
+artists; the Bokeh backend reads the same resolvers, so a layer keeps the same
+channel semantics on either backend. Out-of-range `alpha` input is
 min-max normalized to `0..1` (a constant clips to the nearest bound), so a
 percent-style column needs no preprocessing. A non-numeric `alpha` or `size`
 column is ranked in first-occurrence order and mapped onto a linear ramp

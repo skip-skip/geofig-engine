@@ -813,3 +813,44 @@ approximation of `∫ ½ r(θ)² dθ`. `y` becomes optional, `color`/`alpha` are
 `column_or_value` channels, and `StatSum` stays unchanged for previously
 serialized specs. Full suite: **2076 passed / 8 skipped** (the 8 skips are
 optional-dependency gates, not warning-policy skips).
+
+---
+
+## Phase 26 — Interactive Bokeh renderer backend (v0.9.0)
+
+`MatplotlibRenderer` was the only production backend, so every figure was a
+static image. This phase adds `BokehRenderer`, a second backend over the same
+resolved `FigureSpec` contract, so downstream applications can embed figures in
+a Panel/Bokeh page and get native pan/zoom, hover tooltips, and clickable
+legends. The boundary is deliberately narrow: the engine ships the renderer and
+HTML persistence, not a dashboard, widget layer, or server. Panel consumes the
+returned Bokeh models and is never imported by the package.
+
+Scope: cartesian coords (`CoordCartesian`, `CoordFlipped`, and
+`CoordFixed(ratio=1.0)`), the 26_2 geom set plus `box` / `violin`, `FacetWrap` /
+`FacetGrid` panels with shared or free ranges, native legends with
+click-to-mute/hide, a default-on `HoverTool`, `settings["bokeh"]` sizing / tools
+/ resources, and HTML `savedir` output with no separate legend artifact. The
+shared channel helpers (`resolve_color_values`, `resolve_group_order`, and
+`dodge_positions`) moved to `core`, so matplotlib and Bokeh agree on colours,
+group ordering, and dodge positions while matplotlib output stays unchanged.
+
+Deferred to a follow-up phase: polar / ternary / geo coords, linked child axes,
+contour / image-inset / particle overlays, tick steps, `tick_labels`,
+`abs_ticks`, secondary scales, arrow annotations, label-rotation policies, and
+continuous `alpha`/`width` legend blocks. These raise `NotImplementedError`
+naming the feature and stay on matplotlib.
+
+WP: `26_1_bokeh_foundation` (shipped: `renderers/bokeh` package, lazy
+`get_renderer` / `available_renderers` registry, `render_template` dispatch,
+renderer-neutral `default_suffix` / `save`, HTML persistence, and the `[bokeh]`
+/ `[panel]` extras). WP: `26_2_cartesian_geoms` (shipped: cartesian glyph
+handlers, one `ColumnDataSource` per layer/group, shared colour resolution,
+`AxisFormat` axis mapping, hover, and unsupported-feature errors). WP:
+`26_3_facets_legends` (shipped: `GridPlot` facets with shared/free ranges,
+native legends, click policy, and legend-channel selection parity). WP:
+`26_4_box_violin` (shipped: box/violin glyph composition from primitive Bokeh
+glyphs and the `boxplot_with_points` overlay). WP: `26_5_docs_release`
+(documentation, changelog, roadmap/architecture/install updates, and the v0.9.0
+release). Full suite: **2205 passed / 8 skipped** (the 8 skips are
+optional-dependency gates, not warning-policy skips).

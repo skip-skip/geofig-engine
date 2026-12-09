@@ -24,7 +24,7 @@ from geofig_engine import core as g
 - [Links](#links) — LinkTransform, label_rotation
 - [Axis & plot settings](#axis--plot-settings) — AxisFormat, parse_axis_settings, flat settings keys
 - [Secondary axes](#secondary-axes) — SecondaryAxis, parse_secondary_settings
-- [Legend & visual channels](#legend--visual-channels) — LegendEntry, LegendGroup, channel resolvers, `settings["legend"]`
+- [Legend & visual channels](#legend--visual-channels) — LegendEntry, LegendGroup, channel resolvers, `dodge_positions`, `settings["legend"]`
 
 ---
 
@@ -881,8 +881,11 @@ is normalized to `0..1` and a categorical column is sampled from its
 first-occurrence ramp before sampling; either way the block always matches the
 rendered alphas.
 
-`resolve_color` is injected by the consumer (matplotlib palette rules for the
-renderer, CSS / `DEFAULT_PALETTE` rules for the serializer).
+`resolve_color` is injected by the consumer: the renderers pass the
+backend-specific hooks into `resolve_color_values` (matplotlib's
+`is_color_like` plus a `gist_rainbow` sampler, Bokeh's hex/CSS-name predicate
+plus an HSV sampler), so the first ten categories map to the same colours on
+both backends while extended palettes are backend-specific.
 
 `iter_specs_with_children(specs)` walks each spec followed by its depth-1
 children, so composite templates (`piper`) contribute child groups; the parent's
@@ -890,17 +893,40 @@ selection governs its children.
 
 ### Visual channel resolvers
 
+These resolvers are renderer-free: the matplotlib handlers, the Bokeh handlers,
+and the legend/dashboard extraction all call them, so a bound channel resolves
+to the same values on every backend. The backend only supplies its colour
+predicate/palette hooks.
+
 | Function | Rule |
 | --- | --- |
+| `resolve_color_values(color_data, palette, *, is_color_like, extended_sampler=None)` | `None` → `None`; a scalar valid colour passes through; an array whose values are all valid colours passes through unchanged; otherwise unique values map to `palette` in first-occurrence order. When categories exceed the palette, `extended_sampler(n)` supplies the remaining colours (the palette cycles without one). |
 | `resolve_marker_values(values)` | `None` / a `str` pass through; a single valid glyph passes through; otherwise unique values map to `MARKER_STYLES` in first-occurrence order (cycling). |
 | `resolve_style_values(values)` | Same rule against `LINESTYLES` (`"-"`, `"--"`, `"-."`, `":"`). |
 | `resolve_alpha_values(values)` | Coerces to float; values already inside `0..1` pass through, anything else is min-max scaled across the finite values (minimum → `0.0`, maximum → `1.0`), a constant out-of-range value clips to the nearest bound, and missing values become `1.0` (opaque). A non-numeric column is ranked in first-occurrence order and mapped onto a linear `0.1..1.0` ramp (a single category takes `1.0`, missing values stay `1.0`). A non-numeric constant raises `ValueError`. |
 | `resolve_width_values(values)` | Coerces to float, validates `>= 0`, leaves missing values as `NaN` for the caller's default. |
 | `resolve_size_values(values, ramp=SIZE_RAMP)` | Coerces numeric input to float marker areas (missing stays `NaN`, negative raises `ValueError`). A non-numeric column is ranked in first-occurrence order and mapped onto `ramp` (a single category takes the ramp maximum, missing stays `NaN`). A non-numeric constant raises `ValueError`. |
+| `resolve_group_order(x_series, sort_mode, smush, y_series=None)` | Returns the unique x-group labels for the box and violin geoms: first-occurrence order for `"none"`, sorted for `"forward"` / `"reverse"`, ordered by group median for `"value_forward"` / `"value_reverse"`. Empty input returns `[]`. The `smush` flag is carried for the handlers, which omit a dodged series that has no rows. |
 
 `MARKER_STYLES`, `LINESTYLES`, and `SIZE_RAMP` (`(20.0, 200.0)` marker-area
 points²) live here too, so plot handlers and legends share one glyph table and
 one numeric range.
+
+#### `core.position`
+
+```python
+from geofig_engine.core.position import dodge_positions
+
+x, width = dodge_positions(group_center=1.0, series_idx=0, n_series=2,
+                           total_width=0.8)
+```
+
+`dodge_positions(group_center, series_idx, n_series, total_width) ->
+tuple[float, float]` splits one group slot across `n_series` and returns
+`(position, width)`: each series is centred in its `total_width / n_series`
+slot and drawn at `85%` of it. Box and violin handlers on both backends call
+it, so a grouped statistical layer dodges identically. It is exported here and
+re-exported from the historical `renderers.matplotlib.position` module.
 
 ---
 

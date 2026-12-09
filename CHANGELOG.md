@@ -10,6 +10,23 @@ than the next MAJOR** (>= 1.0.0).
 
 ### Added
 
+- **Bokeh renderer backend** (Phase 26): `render_template(...,
+  renderer_name="bokeh")` and `get_renderer("bokeh")` return Bokeh models — a
+  `Figure`, or a `GridPlot` for `FacetWrap` / `FacetGrid` specs — over the same
+  resolved `FigureSpec` / `LayerSpec` contract as matplotlib.
+  `available_renderers()` lists `["matplotlib", "bokeh"]` and Bokeh is imported
+  lazily, so a core install never loads it. Supported surface:
+  `CoordCartesian`, `CoordFlipped`, and `CoordFixed(ratio=1.0)`; the cartesian
+  geoms plus `box` / `violin`; native legends with
+  `settings["bokeh"]["legend_click"]` (default `"mute"`); a default-on
+  `HoverTool` (opt out with `settings={"bokeh": {"hover": False}}`); and
+  `settings["bokeh"]` `width` / `height` / `tools` / `sizing_mode` /
+  `resources`. `savedir` writes one `.html` document per figure with no separate
+  legend file (`BokehRenderer.default_suffix` is `"html"`). Polar / ternary /
+  geo coords, linked children, contour / image-inset / particle overlays, and
+  the matplotlib-only tick/annotation policies raise `NotImplementedError`
+  naming the feature. New optional extras: `bokeh` and `panel`; `bokeh>=3.4`
+  also joins `dev` and `full`. No matplotlib output change.
 - **Categorical `alpha` and `size` ramps**: a non-numeric `alpha` column no
   longer raises `ValueError`. Unique values are ranked in first-occurrence order
   and mapped onto a linear `0.1..1.0` ramp (a single category takes `1.0`,

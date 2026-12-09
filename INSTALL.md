@@ -16,7 +16,9 @@ Installed automatically:
 
 | Extra | Use it for |
 | --- | --- |
-| `dev` | Running the test suite and building distributions |
+| `dev` | Running the test suite and building distributions (`pytest`, `pytest-cov`, `build`, `bokeh`) |
+| `bokeh` | The interactive `BokehRenderer` backend (`bokeh`) |
+| `panel` | `bokeh` plus `panel`, for embedding the returned models in a Panel app downstream |
 | `geo` | Projected `CoordGeo` CRSs (`pyproj`) and shapefile boundaries (`pyshp`) |
 | `network` | `site_map` basemap tiles, DEM contours, and USGS streams (`requests`, `pillow`, `xyzservices`) |
 | `full` | Everything above |
@@ -33,6 +35,19 @@ settings = {
     "streams": None,
 }
 ```
+
+The Bokeh backend is optional, so a core install stays matplotlib-only. Install
+it (or the Panel-friendly bundle) with:
+
+```powershell
+python -m pip install "geofig-engine[bokeh]"
+python -m pip install "geofig-engine[panel]"
+```
+
+`bokeh` is imported lazily, so importing the package never requires it; the
+engine itself never imports Panel. With the Bokeh backend, `savedir` writes one
+`.html` document per figure and there is no separate legend file — no
+Selenium/WebDriver is involved.
 
 ## Install from a source checkout
 
@@ -81,7 +96,7 @@ python -m pip install geofig_engine-0.8.4-py3-none-any.whl
 Add optional capabilities explicitly:
 
 ```powershell
-python -m pip install pyproj pyshp requests pillow xyzservices
+python -m pip install pyproj pyshp requests pillow xyzservices bokeh panel
 ```
 
 ## Offline install
@@ -99,8 +114,8 @@ Transfer `wheels/` to the target machine, then:
 python -m pip install --no-index --find-links wheels geofig-engine==0.8.4
 ```
 
-Include the optional packages in the download set if `geo` or `network`
-features are needed.
+Include the optional packages in the download set if the `bokeh`, `geo`, or
+`network` features are needed.
 
 ## Headless rendering
 
@@ -122,7 +137,7 @@ From a source checkout with the `dev` extra:
 PYTHONPATH=src pytest
 ```
 
-Expected baseline for v0.8.5: **2076 passed, 8 skipped**. The
+Expected baseline for v0.9.0: **2205 passed, 8 skipped**. The
 skips are optional-dependency gates, not warning-policy skips.
 
 Smoke test in any environment:

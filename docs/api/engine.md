@@ -59,12 +59,13 @@ def render_template(
 | `iterators` | `list[DimensionIterator] \| None` | Optional dimension iterators for multi-figure expansion (a single iterator is also accepted). Unsupported when the template declares `capabilities.iterators = False` (for example `piper` / `stiff`). |
 | `facet` | `Facet \| None` | Optional facet spec; splits the data into panels within a single figure (renderer-side). One figure per iterator combination, each containing the full facet panel grid. Defaults to `FacetNull()`. Unsupported when the template declares `capabilities.facet = False`. |
 | `coord` | `Coord \| None` | Overrides the recipe's coord when given (e.g. `CoordGeo(crs=...)`); defaults to the recipe's. |
-| `savedir` | `str \| Path \| None` | If provided, each figure is persisted as `NNN_<iterator keys>.png` (zero-padded index + context values joined by `_`) plus a `legend.png`. `legend.png` is skipped only when every spec resolves to an explicitly empty legend selection (`settings["legend"]` is `False` / `[]`); templates with no legend mappings still write the empty legend. |
-| `renderer_name` | `str` | Backend name; only `"matplotlib"` is supported. |
+| `savedir` | `str \| Path \| None` | If provided, each figure is persisted as `NNN_<iterator keys>.<suffix>` (zero-padded index + context values joined by `_`), where `<suffix>` is the renderer's `default_suffix` (`png` for matplotlib, `html` for Bokeh). matplotlib also writes a `legend.png`, skipped only when every spec resolves to an explicitly empty legend selection (`settings["legend"]` is `False` / `[]`); templates with no legend mappings still write the empty legend. Bokeh legends are native to each figure and `BokehRenderer.render_legend` returns `None`, so the Bokeh path writes no legend file. |
+| `renderer_name` | `str` | Backend name resolved through the renderer registry: `"matplotlib"` (default) or `"bokeh"` (optional `[bokeh]` extra, imported lazily). Unknown names raise `ValueError` listing the available renderers. |
 
-**Returns:** `list[Figure]` — the rendered backend figures. Specs and the
-legend figure are **not** returned here; they live in the legacy path
-([`render_template_legacy`](#legacy-entry--deprecations)).
+**Returns:** `list[Any]` — the rendered backend figures: `plt.Figure`
+objects for matplotlib, or Bokeh models (`Figure`, `GridPlot` for facets) for
+`renderer_name="bokeh"`. Specs and the legend figure are **not** returned here;
+they live in the legacy path ([`render_template_legacy`](#legacy-entry--deprecations)).
 
 **Raises:**
 
@@ -74,6 +75,15 @@ legend figure are **not** returned here; they live in the legacy path
   spec-build time (informative message, not a generator-internals traceback),
   an invalid `point_size`, or `iterators` / `facet` that the template's declared
   capabilities do not support.
+- `ImportError` — `renderer_name="bokeh"` without the optional extra; the
+  message names `pip install geofig-engine[bokeh]`.
+
+**Renderer registry.** Rendering is dispatched by name through
+`available_renderers()` / `get_renderer()` (see
+[renderers.md](renderers.md#renderer-registry)). `"matplotlib"` is always
+available; `"bokeh"` imports `geofig_engine.renderers.bokeh` only when
+requested, so a core install never loads Bokeh. The same registry drives
+[`FigureGenerator.render`](#figuregenerator).
 
 **Style knobs** — `settings={"point_size": <float>}` supplies a constant marker
 size for `point`/`site_point` layers. Layers that already bind a `size` channel
@@ -140,8 +150,8 @@ def build_template_specs(
 | `coord` | `Coord \| None` | Overrides the recipe coord when given. |
 
 **Returns:** `list[FigureSpec]` — one validated spec per iterator combination.
-The result is the same spec list `render_template` hands to
-`MatplotlibRenderer`, and is also the input to the
+The result is the same spec list `render_template` hands to the resolved
+renderer, and is also the input to the
 [dashboard wire format](serialize.md#dashboard-wire-format).
 
 `render_template(...)` calls `build_template_specs(...)` with `data`,
@@ -450,14 +460,15 @@ class FigureGenerator:
 | --- | --- | --- |
 | `build_specs` | `build_specs(self) -> list[FigureSpec]` | Expands the provider iterators (`provider.expand`) and builds one validated `FigureSpec` per iterator combination. Resolution order: expand → resolve channel selectors (`provider.resolve`) + scales → package into validated specs. Facets are stamped on each spec and applied panel-wise by the renderer (one multi-panel figure per spec). Missing required channels raise the informative spec-build error here. |
 | `build_recipe_specs` | `build_recipe_specs(self, recipe, context: BuildContext \| None = None, *, template_name: str \| None = None) -> list[FigureSpec]` | Executes one unified recipe plan: derived steps, `settings_from_data`, layer plans, and child plans. A recipe carrying a private `SpecPlan` delegates to its adapted builder. A supplied registry `template_name` is stamped on the parent and its children. |
-| `render` | `render(self, renderer=None, renderer_name="matplotlib") -> list[Any]` | Builds the specs and hands them to a renderer (default `MatplotlibRenderer`); returns backend figures. `renderer_name` must be `"matplotlib"` unless an explicit `renderer` is passed. |
+| `render` | `render(self, renderer=None, renderer_name="matplotlib") -> list[Any]` | Builds the specs and hands them to a renderer; returns backend figures. With no explicit `renderer`, the name is resolved through the lazy renderer registry (`matplotlib` by default, `bokeh` for the optional backend); an explicit `renderer` wins over `renderer_name`. |
 
 The module-level `build_recipe_specs(recipe, context, *, template_name=None)`
 helper composes a `FigureGenerator` from the context and delegates to
 `build_recipe_specs` once. `render_template` and `build_template_specs` both use
 this **single** path: `_wrap_data(data)` → `recipe_from(...)` → one `BuildContext`
-→ `build_recipe_specs(...)` → `MatplotlibRenderer().render_all(specs)` (plus a
-legend figure and optional PNG persistence). `build_template_specs` passes the
+→ `build_recipe_specs(...)` → `get_renderer(renderer_name).render_all(specs)`
+(plus a legend figure where the backend provides one, and optional persistence
+in the backend's own format). `build_template_specs` passes the
 registry key as `template_name` for string builds, so the top-level spec and its
 children carry that identity; direct recipes keep `"custom"`. Composite recipes
 adapted from the deprecated `SpecRecipe` share the same path rather than
